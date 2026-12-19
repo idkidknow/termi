@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C.UTF-8
+./mill termi.nativeLink
+./mill tests.nativeLink
+./mill tests.pty.nativeLink
+tests/native
+./mill tests/Config.scala
+exec ./mill tests.wayland.run

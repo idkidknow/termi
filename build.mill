@@ -1,0 +1,177 @@
+//| mill-version: 1.4.0
+//| mill-jvm-version: system
+package build
+
+import mill.*
+import mill.scalalib.*
+import mill.scalanativelib.ScalaNativeModule
+import mill.scalanativelib.api.ReleaseMode
+import mill.util.Jvm
+
+trait NativeModule extends ScalaNativeModule {
+  def scalaVersion = "3.10.1"
+  def scalaNativeVersion = "0.5.13"
+  def nativeIncrementalCompilation = true
+  def releaseMode = ReleaseMode.ReleaseFast
+  def scalacOptions = super.scalacOptions() ++ Seq("-Wunused:imports", "-deprecation")
+}
+
+object termi extends NativeModule {
+  def nativeBaseName = "termi"
+
+  def mvnDeps = Seq(
+    mvn"org.typelevel::cats-effect::3.7.1",
+    mvn"co.fs2::fs2-core::3.16.0",
+    mvn"io.github.edadma::toml::0.2.2",
+    mvn"com.idkidknow::wayland4s-protocols-cats::0.1.0-M2",
+    mvn"com.idkidknow::wayland4s-egl-cats::0.1.0-M2",
+  )
+
+  def generatedSources = Task { Seq(versionSource(), emojiTables(), namedColors()) }
+
+  def version = Task.Input {
+    val value = os.read(moduleDir / os.up / "VERSION").trim
+    require(value.matches("[0-9][0-9A-Za-z.+-]*"), "Invalid VERSION")
+    value
+  }
+
+  def versionSource = Task {
+    os.write(Task.dest / "Version.scala",
+      s"""package termi
+         |private[termi] inline val Version = "${version()}"
+         |""".stripMargin)
+    PathRef(Task.dest)
+  }
+
+  def emojiData = Task.Input {
+    val root = os.Path(Task.env("TERMI_UCD")) / "emoji"
+    Seq("emoji-variation-sequences.txt", "emoji-data.txt").map(f => PathRef(root / f))
+  }
+
+  def emojiTables = Task {
+    val Seq(variations, properties) = emojiData().map(_.path)
+    val variants = os.read.lines(variations).filter(_.contains(" FE0F ")).map(line =>
+      Integer.parseInt(line.takeWhile(_ != ' '), 16)
+    )
+    val modifiers = os.read.lines(properties).filter(_.contains("; Emoji_Modifier_Base ")).flatMap { line =>
+      val parts = line.takeWhile(_ != ' ').split("[.]+").map(Integer.parseInt(_, 16))
+      parts.head to parts.last
+    }
+    require(variants.nonEmpty && modifiers.nonEmpty, "Missing Unicode emoji properties")
+    os.write(Task.dest / "Emoji.scala",
+      s"""package termi.vt
+         |private[vt] object Emoji {
+         |  private val variants = Array(${variants.sorted.mkString(",")})
+         |  private val modifiers = Array(${modifiers.sorted.mkString(",")})
+         |  def variant(cp: Int): Boolean = java.util.Arrays.binarySearch(variants, cp) >= 0
+         |  def modifierBase(cp: Int): Boolean = java.util.Arrays.binarySearch(modifiers, cp) >= 0
+         |}
+         |""".stripMargin)
+    PathRef(Task.dest)
+  }
+
+  def colorData = Task.Input { PathRef(os.Path(Task.env("TERMI_RGB"))) }
+
+  def namedColors = Task {
+    val colors = os.read.lines(colorData().path).filterNot(_.startsWith("!")).map { row =>
+      val Array(r, g, b, name) = row.trim.split("\\s+", 4)
+      require(name.matches("[A-Za-z0-9 ]+"))
+      name.toLowerCase(java.util.Locale.ROOT) -> ((r.toInt << 16) | (g.toInt << 8) | b.toInt)
+    }.toMap.toVector.sortBy(_._1)
+    val names = colors.map(c => "\"" + c._1 + "\"").mkString(",")
+    val rgb = colors.map(_._2).mkString(",")
+    os.write(Task.dest / "NamedColors.scala",
+      s"""package termi.vt
+         |private[vt] object NamedColors {
+         |  private val names = Array[Object]($names)
+         |  private val rgb = Array[Int]($rgb)
+         |  def get(name: String): Option[Int] = {
+         |    val i = java.util.Arrays.binarySearch(names, name.toLowerCase(java.util.Locale.ROOT))
+         |    if (i < 0) None else Some(rgb(i))
+         |  }
+         |}
+         |""".stripMargin)
+    PathRef(Task.dest)
+  }
+
+  def terminfoSource = Task.Source(moduleDir / "termi.terminfo")
+
+  // Changes to terminfo should not trigger a native relink.
+  override def nativeLink = Task {
+    val binary = super.nativeLink().path
+    val output = Task.dest / binary.last
+    os.copy(binary, output, copyAttributes = true)
+    os.proc("tic", "-x", "-o", Task.dest / "terminfo", terminfoSource().path).call()
+    PathRef(output)
+  }
+
+  object test extends ScalaNativeTests, TestModule.Munit {
+    def mvnDeps = super.mvnDeps() ++ Seq(mvn"org.scalameta::munit::1.3.7")
+  }
+}
+
+object bench extends NativeModule {
+  def moduleDeps = Seq(termi)
+  def nativeBaseName = "fonts"
+}
+
+object tests extends NativeModule {
+  def moduleDeps = Seq(termi)
+  def mvnDeps = Seq(mvn"com.idkidknow::wayland4s-protocols-wlr-cats::0.1.0-M2")
+  def nativeBaseName = "input"
+
+  object vtprobe extends NativeModule {
+    def moduleDeps = Seq(termi)
+    def nativeBaseName = "vtprobe"
+  }
+
+  object pty extends NativeModule {
+    def moduleDeps = Seq(termi)
+    def nativeBaseName = "pty"
+  }
+
+  object wayland extends ScalaModule {
+    def scalaVersion = mill.util.BuildInfo.scalaVersion
+    def mvnDeps = Seq(
+      mvn"com.lihaoyi::os-lib:0.11.10",
+      mvn"com.lihaoyi::ujson:4.4.3",
+    )
+  }
+
+  object scanner extends ScalaModule {
+    def scalaVersion = termi.scalaVersion()
+    def mvnDeps = Seq(mvn"com.idkidknow::wayland4s-scanner:0.1.0-M2")
+  }
+
+  def protocols = Task.Input {
+    val root = os.Path(Task.env("TERMI_WLROOTS_PROTOCOLS"))
+    Seq(
+      PathRef(root / "virtual-keyboard-unstable-v1.xml"),
+      PathRef(root / "input-method-unstable-v2.xml"),
+      PathRef(os.Path(Task.env("TERMI_TEXT_INPUT_XML"))),
+    )
+  }
+
+  def generatedSources = Task {
+    val Seq(keyboard, ime, text) = protocols().map(_.path)
+    def generate(name: String, xml: os.Path, imports: Seq[String] = Nil) = {
+      val core = s"termi.testprotocol.$name.core"
+      val cats = s"termi.testprotocol.$name.cats"
+      def output(kind: String) =
+        Seq("--output", (Task.dest / s"$name${kind.capitalize}.scala").toString, xml.toString)
+      Seq("--", "core", "--package", core) ++ imports ++ output("core") ++
+        Seq("--", "cats", "--package", cats, "--core-package", core) ++ imports ++ output("cats")
+    }
+    val args = generate("keyboard", keyboard) ++ generate(
+      "ime", ime, Seq("--import-protocol", s"$text=wayland4s.protocols.core.client.wp.text_input.v3")
+    )
+    Jvm.callProcess(
+      mainClass = "wayland4s.scanner.Scanner",
+      mainArgs = "batch" +: args,
+      javaHome = scanner.javaHome().map(_.path),
+      classPath = scanner.runClasspath().map(_.path),
+      cwd = Task.dest,
+    )
+    Seq(PathRef(Task.dest))
+  }
+}

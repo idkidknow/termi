@@ -1,0 +1,125 @@
+# termi · 放在 ~/.config/termi/config.toml，或用 termi -c 文件路径。
+# 如果 XDG_CONFIG_HOME 指向绝对路径，默认读取其下的 termi/config.toml。
+# 所有项均可省略。已启用的值与内置默认值一致，保存后自动应用。
+# window 的 app_id、mode、columns、rows，keyboard.ime、shell 和 env 仅新窗口生效。
+# 用 termi --check-config 检查当前配置，或加 -c 指定要检查的文件。
+
+[window]
+title = "termi"
+app_id = "termi"           # 合成器可以按这个标识配置窗口规则
+dynamic_title = true       # 允许终端程序通过 OSC 修改标题
+mode = "windowed"          # windowed、maximized、fullscreen
+columns = 90               # 2 到 500，合成器未指定窗口大小时使用
+rows = 26                  # 1 到 300
+padding_x = 6              # 左右各 0 到 256 逻辑像素
+padding_y = 6              # 上下各 0 到 256 逻辑像素
+opacity = 1.0              # 0.0 到 1.0，只影响默认背景
+
+[font]
+family = "monospace"
+size = 16                  # 逻辑像素，6 到 64
+letter_spacing = 0         # 每列额外宽度，0 到 32 逻辑像素
+line_spacing = 0           # 每行额外高度，0 到 64 逻辑像素
+ligatures = false          # 跨格编程连字，需字体支持，如 JetBrains Mono
+# 以下样式默认从 family 匹配，只在用到时加载。
+# bold_family = "JetBrains Mono"
+# italic_family = "JetBrains Mono"
+# bold_italic_family = "JetBrains Mono"
+
+[cursor]
+shape = "block"            # block、beam、underline。应用可更改当前光标
+unfocused_shape = "underline"  # 还可以用 hollow、hidden
+blink = false              # 默认是否闪烁。应用可改，窗口失焦时不闪烁
+blink_interval_ms = 600    # 每次亮灭间隔，100 到 5000 毫秒
+
+[colors]
+# 所有颜色都用 "#RRGGBB"。透明度单独由 window.opacity 控制。
+foreground = "#d8dee9"
+background = "#15191f"
+cursor = "#c6d5e9"
+# cursor_text = "#15191f"  # 省略时跟随 background
+selection_background = "#394e68"
+selection_foreground = "#ffffff"
+bell = "#f5c779"
+preedit_background = "#30445e"
+preedit_underline = "#82bcff"
+
+[colors.normal]
+black = "#252b33"
+red = "#e86b71"
+green = "#8fc88a"
+yellow = "#e4ba73"
+blue = "#70a8ed"
+magenta = "#ba95e8"
+cyan = "#61c9cb"
+white = "#c8ced8"
+
+[colors.bright]
+black = "#767f8e"
+red = "#ff8e91"
+green = "#aae29d"
+yellow = "#ffdb93"
+blue = "#96c5ff"
+magenta = "#d9b1ff"
+cyan = "#8ae6e6"
+white = "#f6f7f9"
+
+[scrolling]
+history = 5000             # 0 关闭回滚，最多 100000 行。调小会立即丢弃超出上限的旧行
+lines_per_scroll = 3       # 每次滚动 1 到 100 行
+on_input = true            # 输入时回到底部
+on_output = false          # 有新输出时回到底部
+
+[mouse]
+copy_on_select = false     # 松开左键后复制选区
+open_links = true          # 悬停提示链接，Ctrl + 左键用 xdg-open 打开 HTTP(S) 地址
+middle_click_paste = true  # 粘贴普通 Wayland 剪贴板
+double_click_ms = 350      # 100 到 1000 毫秒
+alternate_scroll = true    # 备用屏未捕获鼠标时，滚轮发送方向键
+ctrl_wheel_zoom = true
+
+[clipboard]
+osc52_write = true         # 聚焦时允许终端程序（包括 SSH 远端）写入剪贴板。始终禁止 OSC 52 读取
+
+[keyboard]
+ime = true                 # Wayland text-input-v3
+repeat = true              # 沿用合成器设置的延迟和频率
+alt_sends_escape = true
+
+[keybindings]
+# 用单个组合键或字符串数组替换动作的默认值，空数组 [] 取消绑定。
+# 支持 Ctrl、Alt、Shift、Super 和 XKB 键名，例如 "Alt+Return"。
+# 修饰键须完全匹配。组合键不能重复，合成器可能会优先处理部分按键。
+copy = "Ctrl+Shift+C"
+paste = ["Ctrl+Shift+V", "Shift+Insert"]
+scroll_page_up = "Shift+PageUp"
+scroll_page_down = "Shift+PageDown"
+scroll_to_top = "Shift+Home"
+scroll_to_bottom = "Shift+End"
+# 主屏收到 OSC 133 后可跳转。没有可复制的输出或目录时，复制快捷键不执行操作。
+previous_prompt = "Ctrl+Shift+Up"
+next_prompt = "Ctrl+Shift+Down"
+previous_failed_command = "Ctrl+Shift+Home"
+copy_last_output = "Ctrl+Shift+O"
+copy_working_directory = "Ctrl+Shift+D"
+zoom_in = ["Ctrl+equal", "Ctrl+plus", "Ctrl+Shift+plus", "Ctrl+KP_Add"]
+zoom_out = ["Ctrl+minus", "Ctrl+KP_Subtract"]
+reset_zoom = "Ctrl+0"
+toggle_fullscreen = "F11"
+
+[bell]
+duration_ms = 90           # 视觉响铃，0 关闭，最长 5000 毫秒
+
+[shell]
+# 默认启动 $SHELL，未设置时使用 /bin/sh，继承启动目录。
+# 每个参数原样传递，不展开变量。-e 或 -- 替换 program 和 args。
+# working_directory 可用 ~ 或 ~/ 开头，相对路径以启动 termi 的目录为准。
+# program = "bash"
+# args = ["--login"]
+# working_directory = "~/src"
+
+[env]
+# 仅传给子进程。值都是字符串。指定工作目录时自动设置 PWD。
+# EDITOR = "vim"
+# TERM = "termi"           # 使用自带的 terminfo。兼容旧程序时可改为 "xterm-256color"。
+# COLORTERM = "truecolor"

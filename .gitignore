@@ -1,0 +1,9 @@
+/out/
+/result
+/result-*
+
+.bsp/
+.metals/
+.mtf/
+.vscode/
+.idea/
