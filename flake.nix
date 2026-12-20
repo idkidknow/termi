@@ -6,7 +6,7 @@
     inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { nixpkgs, mvn-trace-forge, ... }: let
+  outputs = { self, nixpkgs, mvn-trace-forge, ... }: let
     version = nixpkgs.lib.trim (builtins.readFile ./VERSION);
     systems = [ "x86_64-linux" "aarch64-linux" ];
     eachSystem = f: nixpkgs.lib.genAttrs systems (system:
@@ -26,6 +26,11 @@
         };
       in f { inherit system pkgs mill buildDeps; });
   in {
+    homeManagerModules = rec {
+      default = termi;
+      termi = import ./nix/home-manager.nix self.packages;
+    };
+
     packages = eachSystem ({ pkgs, mill, buildDeps, ... }: rec {
       default = termi;
       termi = pkgs.callPackage ./nix/package.nix { inherit mill buildDeps version; };

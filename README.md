@@ -17,7 +17,7 @@ nix build
 ./result/bin/termi
 ```
 
-默认包 `termi` 包含终端描述。参见[将 termi 加入 PATH](docs/usage.md#从命令行启动)和[用 Mill 开发与测试](docs/development.md)。
+默认包 `termi` 包含终端描述。可以用 [Home Manager 安装并声明配置](docs/configuration.md#home-manager)，也可以[将 termi 加入 PATH](docs/usage.md#从命令行启动)。开发与测试见 [Mill 使用说明](docs/development.md)。
 
 ## 开始使用
 
