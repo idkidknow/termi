@@ -3,7 +3,7 @@ package termi.input
 import cats.effect.IO
 import cats.effect.std.{NonEmptyHotswap, Supervisor}
 import cats.syntax.all.*
-import termi.{Clock, Processes, Terminal, W, Window}
+import termi.{Clock, Notice, Processes, Terminal, W, Window}
 import termi.config.{Action, Options}
 import termi.input.Keys.*
 import termi.vt.{Hover, KeyboardMode, PointerShape, WebUrl}
@@ -51,6 +51,7 @@ final class Input(
   }
 
   private var leftPress = Option.empty[LeftPress]
+  private var noticeButtons = 0
   private var scrollAt = Long.MaxValue
   private var scrollDirection = 0
   private var pointerX = 0.0
@@ -246,10 +247,16 @@ final class Input(
   private def reporting: Boolean =
     term.screen.mouseReporting && (modifiers & Shift) == 0
 
+  private def onNotice: Boolean = term.notice.exists { banner =>
+    val g = term.grid
+    val row = g.row(pointerY) - banner.row(g.rows, term.screen.display.y)
+    row >= 0 && row < banner.lines.size && g.contains(pointerX, pointerY)
+  }
+
   private def linkCell: Int =
     if (
       options.mouse.openLinks && enterSerial.nonEmpty && !reporting &&
-      term.grid.contains(pointerX, pointerY)
+      term.grid.contains(pointerX, pointerY) && !onNotice
     ) pointerCell
     else -1
 
@@ -266,7 +273,7 @@ final class Input(
       }
     }
     val shape =
-      if (hovering) PointerShape.Pointer
+      if (hovering || onNotice) PointerShape.Pointer
       else if (leftPress.isDefined || (modifiers & Shift) != 0)
         PointerShape.Text
       else term.screen.page.pointer.current.getOrElse(PointerShape.Text)
@@ -283,6 +290,7 @@ final class Input(
   private def leave(): Unit = {
     enterSerial = None
     lastShape = None
+    noticeButtons = 0
     cancelPress()
   }
 
@@ -292,7 +300,9 @@ final class Input(
     else Hover.at(term.screen.page, pointerCell).map(_.url)
 
   private def openLink(url: WebUrl): IO[Unit] =
-    Processes.openUrl(url, supervisor)
+    Processes.openUrl(url, supervisor).handleErrorWith { e =>
+      term.warn(Notice.link(e))
+    }
 
   private def reportPosition(): Unit = {
     val g = term.grid
@@ -357,7 +367,8 @@ final class Input(
         if ((y - p.y).abs >= 3) p.startDrag()
         if (p.dragging && !term.screen.alternate)
           autoScroll(term.grid.scrollDirection(y))
-      case None if reporting => reportPosition()
+      case None if reporting && !onNotice && noticeButtons == 0 =>
+        reportPosition()
       case _ => ()
     }
   }
@@ -408,7 +419,18 @@ final class Input(
       case 0x111 => 3
       case _ => 0
     }
-    if (reporting && leftPress.isEmpty && b > 0) IO {
+    // Swallow the matching release even if the banner disappeared on press.
+    if (!down && (noticeButtons & (1 << b)) != 0) IO {
+      noticeButtons &= ~(1 << b)
+    }
+    else if (down && b > 0 && onNotice) IO {
+      noticeButtons |= 1 << b
+      if (b == 1) {
+        cancelPress()
+        term.dismissNotice()
+      }
+    }
+    else if (reporting && leftPress.isEmpty && b > 0) IO {
       reportPosition()
       term.screen.reports.mouseButton(b, down, modifiers)
     }
@@ -428,6 +450,7 @@ final class Input(
   }
 
   private def scroll(value: Double): Unit = {
+    if (leftPress.isEmpty && onNotice) return
     wheel += value
     val steps = (wheel / 10).toInt.max(-100).min(100)
     wheel -= steps * 10

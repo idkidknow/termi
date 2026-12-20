@@ -96,28 +96,31 @@ private[termi] final class ConfigWatch private (val fd: Int, file: File) {
       IO.race(fiber.join, events).map(_.fold(_ => Ready.Reloaded, identity))
   }
 
-  def tick(mask: Int): IO[Option[Options]] = {
+  def tick(mask: Int): IO[Option[Loaded]] = {
     if ((mask & Ready.Config) != 0) collect()
     if ((mask & Ready.Reloaded) != 0) {
       val fiber = loading.get
       loading = None
-      fiber.joinWithNever.flatMap { result =>
-        names.keysIterator
-          .filterNot(result.names.contains)
-          .foreach(wd => Linux.inotify_rm_watch(fd, wd))
-        names = result.names
+      fiber.joinWithNever.map { result =>
+        result.watches.foreach { next =>
+          names.keysIterator
+            .filterNot(next.contains)
+            .foreach(wd => Linux.inotify_rm_watch(fd, wd))
+          names = next
+        }
         // A later save supersedes even a valid in-flight result.
         collect()
-        if (due != Long.MaxValue) IO.pure(None)
-        else result.options.fold(e => warning(e).as(None), IO.pure)
+        Some(
+          if (due != Long.MaxValue) result.copy(options = Right(None))
+          else result
+        )
       }
     } else if (deadline != Long.MaxValue && Clock.now() >= due) {
       due = Long.MaxValue
-      val previous = names
       val waitForClose = unclosed
       val load = IO
         .blocking(register())
-        .handleErrorWith(e => warning(e).as(previous))
+        .attempt
         .flatMap { next =>
           IO.blocking {
             // Symlink creation has no matching CLOSE_WRITE.
@@ -141,8 +144,8 @@ private[termi] final class ConfigWatch private (val fd: Int, file: File) {
 }
 
 private[termi] object ConfigWatch {
-  private case class Loaded(
-      names: Map[Int, List[File]],
+  final case class Loaded(
+      watches: Either[Throwable, Map[Int, List[File]]],
       options: Either[Throwable, Option[Options]],
   )
   private val Modify = 0x002
@@ -158,16 +161,11 @@ private[termi] object ConfigWatch {
   private val Mask =
     Modify | CloseWrite | CloseRead | Open | MovedTo | Create | Deleted | Moved
 
-  def warning(error: Throwable): IO[Unit] =
-    IO.blocking(
-      System.err.println("termi: configuration reload: " + error.getMessage)
-    )
-
   def open(path: Option[String]): Resource[IO, Option[ConfigWatch]] =
     path.filterNot(_ == "/dev/null") match {
       case None => Resource.pure(None)
       case Some(p) =>
-        val watch = for {
+        for {
           fd <- Descriptors.own("inotify_init1")(
             Linux.inotify_init1(O_NONBLOCK | O_CLOEXEC)
           )
@@ -176,10 +174,6 @@ private[termi] object ConfigWatch {
             watch.names = watch.register()
             watch
           })(_.stop)
-        } yield w
-        watch.attempt.evalMap {
-          case Left(e) => warning(e).as(None)
-          case Right(w) => IO.pure(Some(w))
-        }
+        } yield Some(w)
     }
 }

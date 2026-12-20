@@ -195,6 +195,69 @@ cursor.blink_interval_ms = 160
     }
   }
 
+  def notices(): Unit = {
+    val dir = work / "notices"
+    val config = dir / "termi" / "config.toml"
+    val log = dir / "stderr"
+    val environment =
+      Map("XDG_CONFIG_HOME" -> dir.toString, "PATH" -> dir.toString)
+    os.write(config, "font.size = 0\n", createFolders = true)
+    RawTerminal(sway, dir, None, environment = environment) { exchange =>
+      assert(seen(log, "font.size") && seen(log, "defaults"))
+      val size = "\u001b[18t"
+      val before = exchange("\u001b[41m \u001b[0m\u001b[?25l" + size)
+      val frame = waitForFrame("fallback terminal")(_(6, 6) == 0xe86b71)
+      val (cw, ch) = frame.cellSize(6, 6)
+      val rows = (frame.height - 12) / ch
+      val bottom = 6 + (rows - 1) * ch
+      val gold = 0xf5c779
+      def visible(f: Frame): Boolean = f(6, bottom) == gold
+      assert(visible(frame))
+      assert(
+        (bottom until bottom + ch).exists(y =>
+          (6 until 6 + 20 * cw).exists(x => frame(x, y) != gold)
+        ),
+        "Missing warning text",
+      )
+      assert(exchange(s"\u001b[$rows;1H\u001b[42m \u001b[0m").isEmpty)
+      waitForFrame("notice avoids the cursor")(f =>
+        f(6, 6) == gold && f(6, bottom) == 0x8fc88a
+      )
+      assert(exchange("\u001b[H" + size) == before)
+      waitForFrame("notice returns to the bottom")(visible)
+      // Repairing a file to the already active defaults must also clear it.
+      os.write.over(config, "")
+      val clean =
+        waitForFrame("repaired startup configuration")(_(6, bottom) == 0x8fc88a)
+      os.write.over(config, "cursor.shape = 'bad'\n")
+      waitForFrame("live configuration diagnostic")(visible)
+      assert(seen(log, "cursor.shape"))
+      assert(exchange("\u001b[?1000;1006h").isEmpty)
+      device.move(6 + 5 * cw, bottom + ch / 2)
+      device.click()
+      waitForFrame("click to dismiss")(_.pixels == clean.pixels)
+      assert(
+        exchange("\u001b[?1000;1006l" + size) == before,
+        "Click reached the PTY",
+      )
+
+      assert(exchange("\u001b[2;1Hhttps://example.test/").isEmpty)
+      device.move(6 + 4 * cw, 6 + ch + ch / 2)
+      device.control() { device.click() }
+      waitForFrame("missing xdg-open")(visible)
+      assert(seen(log, "cannot execute xdg-open"))
+      os.write.over(config, "colors.background = '#123456'\n")
+      val repaired = waitForFrame("new theme")(_(6, 6 + 5 * ch) == 0x123456)
+      assert(visible(repaired), "Reload cleared an unrelated warning")
+      device.move(6 + 5 * cw, bottom + ch / 2)
+      device.click()
+      waitForFrame("dismiss link error")(_(6, bottom) == 0x8fc88a)
+    }
+    println(
+      "Startup, reload and link errors, dismissal and PTY isolation passed"
+    )
+  }
+
   def live(): Unit = {
     val dir = work / "reload"
     os.makeDir(dir)

@@ -21,6 +21,7 @@ object Main {
             selection.hyperlinks()
             protocols.mouse()
             protocols.shell()
+            configuration.notices()
             configuration.live()
             protocols.colors()
             protocols.clipboard()

@@ -29,6 +29,9 @@ enum Color {
 }
 
 object Color {
+  def isDark(rgb: Int): Boolean =
+    (rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114 < 128000
+
   def palette(ansi: Array[Int]): Array[Int] = {
     def level(n: Int) = if (n == 0) 0 else n * 40 + 55
     Array.tabulate(256) { index =>

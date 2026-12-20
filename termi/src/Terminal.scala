@@ -7,17 +7,51 @@ import termi.vt.{CommandOutput, Hover, Screen}
 final class Terminal(
     val screen: Screen,
     val child: Child,
-    var grid: Grid,
+    initialGrid: Grid,
     initial: Options,
     hasClipboard: Boolean,
+    initialNotices: List[Notice],
 ) {
   private var current = initial
   def options: Options = current
+  private var dimensions = initialGrid
+  def grid: Grid = dimensions
+  def grid_=(next: Grid): Unit = {
+    dimensions = next
+    layoutNotice()
+  }
   screen.resize(grid.cols, grid.rows, grid.cw, grid.ch)
   var hover = Option.empty[Hover]
   var revision = 0L
   private val buffer = new Array[Byte](65536)
   var dirty = true
+  // Keep only the latest failure of each kind. Fixing the config must not
+  // dismiss an unrelated failure or bring back a stale message.
+  private var notices = initialNotices
+  private var banner = Option.empty[Notice.Banner]
+  layoutNotice()
+  private[termi] def notice: Option[Notice.Banner] = banner
+
+  private def layoutNotice(): Unit = {
+    banner = notices.headOption.map(_.layout(grid.cols, grid.rows))
+    dirty = true
+  }
+
+  private[termi] def warn(n: Notice): IO[Unit] = n.log.map { _ =>
+    notices = n :: notices.filterNot(_.source == n.source)
+    layoutNotice()
+  }
+
+  private[termi] def clearNotice(source: Notice.Source): Unit = {
+    if (notices.exists(_.source == source)) {
+      notices = notices.filterNot(_.source == source)
+      layoutNotice()
+    }
+  }
+
+  def dismissNotice(): Unit =
+    notices.headOption.foreach(n => clearNotice(n.source))
+
   // OSC 52 has no input serial of its own. Only retain one during keyboard focus.
   var focusSerial = Option.empty[Int]
   def focused: Boolean = focusSerial.isDefined
@@ -180,6 +214,7 @@ object Terminal {
       timings: Timings,
       hasClipboard: Boolean,
       hasPointerShapes: Boolean,
+      notices: List[Notice],
   ) = for {
     child <- Processes.shell(options, grid)
     _ <- Resource.eval(IO(timings.mark("pty")))
@@ -195,5 +230,5 @@ object Terminal {
       scrollDefault = options.mouse.alternateScroll,
       hasPointerShapes = hasPointerShapes,
     )
-  } yield new Terminal(screen, child, grid, options, hasClipboard)
+  } yield new Terminal(screen, child, grid, options, hasClipboard, notices)
 }

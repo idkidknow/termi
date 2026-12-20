@@ -1,6 +1,6 @@
 package termi.graphics
 
-import termi.{Grid, Terminal}
+import termi.{Grid, Notice, Terminal}
 import termi.vt.{
   Cell,
   Color,
@@ -76,6 +76,7 @@ private[termi] final class Painter(
     }
     term.hover.filter(_.preview).foreach(preview)
     if (term.preedit.nonEmpty) preedit()
+    term.notice.foreach(notice)
     if (term.flashUntil != 0)
       canvas.rect(0, 0, grid.width, 2 * thick, colors.bell)
     canvas.finish()
@@ -238,6 +239,36 @@ private[termi] final class Painter(
     }
   }
 
+  private def overlayCell(cell: Cell, x: Int, y: Int, ink: Int): Unit =
+    fonts.draw(
+      canvas,
+      FontStyle.Regular,
+      cell.code,
+      cell.combining,
+      x + cell.width * fonts.letterSpacing / 2,
+      y,
+      ink,
+      cell.width,
+    )
+
+  private def notice(banner: Notice.Banner): Unit = {
+    val y = grid.padY + banner.row(grid.rows, view.y) * grid.ch
+    val bg = colors.bell
+    val ink = if (Color.isDark(bg)) 0xffffff else 0x000000
+    canvas.rect(grid.padX, y, grid.textWidth, banner.lines.size * grid.ch, bg)
+    def draw(line: Vector[Cell], col: Int, top: Int): Unit = {
+      var x = grid.padX + col * grid.cw
+      line.foreach { cell =>
+        overlayCell(cell, x, top, ink)
+        x += cell.width * grid.cw
+      }
+    }
+    banner.lines.indices.foreach(row =>
+      draw(banner.lines(row), banner.margin, y + row * grid.ch)
+    )
+    draw(banner.close, grid.cols - banner.margin - banner.close.size, y)
+  }
+
   private def preview(link: Hover): Unit = {
     if (grid.rows < 2) return
     val url = link.url.value
@@ -251,15 +282,11 @@ private[termi] final class Painter(
       val cell = cells.next()
       val width = cell.width * grid.cw
       val truncate = x + width > limit || (cells.hasNext && x + width == limit)
-      fonts.draw(
-        canvas,
-        FontStyle.Regular,
-        if (truncate) 0x2026 else cell.code,
-        if (truncate) Vector.empty else cell.combining,
-        x + cell.width * fonts.letterSpacing / 2,
+      overlayCell(
+        if (truncate) Cell(0x2026) else cell,
+        x,
         y,
         colors.selectionText,
-        cell.width,
       )
       if (truncate) return
       x += width
@@ -275,16 +302,7 @@ private[termi] final class Painter(
       val width = cell.width * grid.cw
       if (x + width > grid.padX + grid.textWidth) return
       canvas.rect(x, y, width, grid.ch, colors.preedit)
-      fonts.draw(
-        canvas,
-        FontStyle.Regular,
-        cell.code,
-        cell.combining,
-        x + cell.width * fonts.letterSpacing / 2,
-        y,
-        colors.foreground,
-        cell.width,
-      )
+      overlayCell(cell, x, y, colors.foreground)
       canvas.rect(x, y + grid.ch - thick, width, thick, colors.preeditUnderline)
       x += width
     }

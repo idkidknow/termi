@@ -273,5 +273,5 @@ object Processes {
           )
         }
       }.flatMap(pid => supervisor.supervise(reap(pid)).void)
-    }.handleErrorWith(e => IO(System.err.println(s"termi: ${e.getMessage}")))
+    }
 }

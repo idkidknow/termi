@@ -56,20 +56,21 @@ final class Loop(
   private def configure(loaded: Options): IO[Unit] = {
     val old = options
     val next = old.updated(loaded)
-    if (next == old) return IO.unit
+    if (next == old) return IO(term.clearNotice(Notice.Source.Config))
     val fontChanged = old.font != next.font
     val size =
       if (next.font.size != old.font.size) next.font.size else input.size
     val prepare =
       if (fontChanged) changeFont(next.font, win.pixels(size)) else IO.unit
     prepare.attempt.flatMap {
-      case Left(error) => ConfigWatch.warning(error)
+      case Left(error) => term.warn(Notice.reload(error))
       case Right(_) =>
         val before = old.window
         val after = next.window
         IO {
           input.configure(next)
           term.configure(next)
+          term.clearNotice(Notice.Source.Config)
           if (
             fontChanged || before.paddingX != after.paddingX || before.paddingY != after.paddingY
           )
@@ -89,7 +90,17 @@ final class Loop(
   private def reload(mask: Int): IO[Unit] = watch match {
     case Some(w)
         if (mask & (Ready.Config | Ready.Reloaded)) != 0 || w.deadline != Long.MaxValue =>
-      IO.defer(w.tick(mask)).flatMap(_.traverse_(configure))
+      IO.defer(w.tick(mask))
+        .flatMap(_.traverse_ { result =>
+          val watch = result.watches.fold(
+            e => term.warn(Notice.watch(e)),
+            _ => IO(term.clearNotice(Notice.Source.Watch)),
+          )
+          watch *> result.options.fold(
+            e => term.warn(Notice.reload(e)),
+            _.traverse_(configure),
+          )
+        })
     case _ => IO.unit
   }
 
@@ -220,6 +231,7 @@ object Loop {
       timings: Timings,
       graphics: ExecutionContext,
       watch: Option[ConfigWatch],
+      notices: List[Notice],
   ): Resource[IO, Loop] = {
     for {
       fonts <- NonEmptyHotswap(
@@ -233,6 +245,7 @@ object Loop {
         timings,
         win.dataManager.isDefined && win.seat.isDefined,
         win.cursor.isDefined && win.seat.isDefined,
+        notices,
       )
       frames <- NonEmptyHotswap.empty[IO, W[WlCallback]]
       fd <- Resource.eval(win.c.fd)

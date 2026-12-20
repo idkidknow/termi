@@ -10,21 +10,19 @@ final case class Cli(
 
   def load(): (Options, String) = {
     val file = configPath
-    val loaded = try file.flatMap(p => Toml.load(p, optional = path.isEmpty))
-    catch {
-      case e: ConfigError if !check && path.isEmpty =>
-        System.err.println(s"termi: ${e.getMessage}. Using built-in defaults.")
-        None
-    }
-    val config = loaded.getOrElse(Options.defaults)
+    val loaded = file.flatMap(p => Toml.load(p, optional = path.isEmpty))
+    val source =
+      if (loaded.nonEmpty) file.get
+      else "built-in defaults" + file.fold("")(p => s" ($p not found)")
+    (applyTo(loaded.getOrElse(Options.defaults)), source)
+  }
+
+  def applyTo(config: Options): Options = {
     val shell = command match {
       case Nil => config.shell
       case exe :: args => config.shell.copy(program = Some(exe), args = args)
     }
-    val source =
-      if (loaded.nonEmpty) file.get
-      else "built-in defaults" + file.fold("")(p => s" ($p not found)")
-    (config.copy(shell = shell, timings = timings), source)
+    config.copy(shell = shell, timings = timings)
   }
 }
 

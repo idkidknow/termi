@@ -32,11 +32,11 @@ private[vt] final class Theme(initial: Colors, output: Output) {
     live = base
   }
 
-  def report(): Unit = {
-    val bg = configured.background
-    val luma = (bg >> 16) * 299 + ((bg >> 8) & 255) * 587 + (bg & 255) * 114
-    output.send(if (luma < 128000) "\u001b[?997;1n" else "\u001b[?997;2n")
-  }
+  def report(): Unit =
+    output.send(
+      if (Color.isDark(configured.background)) "\u001b[?997;1n"
+      else "\u001b[?997;2n"
+    )
 
   private def applyDefaults(): Unit =
     live = live.copy(
