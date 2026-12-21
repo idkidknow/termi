@@ -774,12 +774,12 @@ final class Screen(
     if (
       linksEnabled && split >= 0 && body
         .getBytes(java.nio.charset.StandardCharsets.UTF_8)
-        .length <= WebUrl.maxBytes
+        .length <= LinkUri.maxBytes
     ) {
       val params = body.substring(0, split).split(':')
       val id =
         params.find(_.startsWith("id=")).map(_.drop(3)).filter(_.nonEmpty)
-      link = WebUrl
+      link = LinkUri
         .parse(body.substring(split + 1))
         .flatMap(linkBudget.create(_, id))
     }

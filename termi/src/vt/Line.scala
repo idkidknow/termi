@@ -34,6 +34,12 @@ final class Line(val columns: Int, blank: Cell = Cell.empty) {
 
   def logicalEnd: Int = if (padding && columns > 1) columns - 1 else columns
 
+  private[vt] def linkCells: IArray[Cell] = {
+    val copy = new Array[Cell](logicalEnd)
+    Array.copy(cells, 0, copy, 0, copy.length)
+    IArray.unsafeFromArray(copy)
+  }
+
   def used: Int = {
     var end = logicalEnd
     while (end > 0 && (cells(end - 1) eq Cell.empty)) end -= 1

@@ -31,7 +31,17 @@ abstract class VtSuite extends munit.FunSuite {
     def cell(index: Int): Cell =
       s.page.visible(index / s.page.cols)(index % s.page.cols)
 
-    def at(index: Int): Option[Hover] = Hover.at(s.page, index)
-    def link(index: Int): Option[String] = at(index).map(_.url.value)
+    def at(
+        index: Int,
+        prefixes: List[String] =
+          termi.config.Options.defaults.mouse.linkPrefixes,
+    ): Option[Hover] = {
+      val links =
+        if (Hover.automatic(s.page, index))
+          LinkSnapshot.capture(s.page, index).scan(prefixes)
+        else LinkIndex.empty
+      Hover.at(s.page, index, links)
+    }
+    def link(index: Int): Option[String] = at(index).map(_.uri.value)
   }
 }

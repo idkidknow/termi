@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import termi.{Clock, Notice, Processes, Terminal, W, Window}
 import termi.config.{Action, Options}
 import termi.input.Keys.*
-import termi.vt.{Hover, KeyboardMode, PointerShape, WebUrl}
+import termi.vt.{KeyboardMode, LinkUri, PointerShape}
 import wayland4s.cats.client.protocol.*
 import wayland4s.protocols.cats.client.wp.cursor_shape.v1.*
 import wayland4s.protocols.cats.client.xdg.shell.*
@@ -22,6 +22,7 @@ final class Input(
 ) {
   private def options = term.options
   private val ime = new Ime(win, term)
+  private val links = new LinkDetection(supervisor)
   private var shortcutMods = 0
   private def modifiers = shortcutMods & ~Super
 
@@ -35,12 +36,18 @@ final class Input(
   private var hasKeyboard = false
   private var hasPointer = false
 
+  private final case class LinkPress(
+      cell: Int,
+      revision: Long,
+      uri: Option[LinkUri],
+  )
+
   private final case class LeftPress(
       generation: Int,
       row: Long,
       column: Double,
       y: Double,
-      link: Option[WebUrl],
+      link: Option[LinkPress],
   ) {
     var dragging = false
     var top = term.top
@@ -58,8 +65,6 @@ final class Input(
   private var pointerY = 0.0
   private var enterSerial = Option.empty[Int]
   private var lastShape = Option.empty[PointerShape]
-  private var hoverCell = -1
-  private var hoverRevision = -1L
   private def hovering: Boolean = term.hover.isDefined
   private def pointerCell: Int = term.grid.index(pointerX, pointerY)
   private var lastClick = 0
@@ -255,23 +260,31 @@ final class Input(
 
   private def linkCell: Int =
     if (
-      options.mouse.openLinks && enterSerial.nonEmpty && !reporting &&
+      options.mouse.openLinks && term.screen.syncDeadline == Long.MaxValue &&
+      enterSerial.nonEmpty && !reporting &&
       term.grid.contains(pointerX, pointerY) && !onNotice
     ) pointerCell
     else -1
 
+  def await(events: IO[Int]): IO[Int] = links.await(events)
+
   private def hover: IO[Unit] = IO.defer {
     val cell =
       if (leftPress.exists(p => p.dragging || p.link.isEmpty)) -1 else linkCell
-    if (cell != hoverCell || (cell >= 0 && hoverRevision != term.revision)) {
-      hoverCell = cell
-      hoverRevision = term.revision
-      val next = Hover.at(term.screen.page, cell)
-      if (term.hover != next) {
-        term.dirty = true
-        term.hover = next
+    val page = term.screen.page
+    links
+      .update(page, term.revision, cell, options.mouse.linkPrefixes)
+      .flatMap { open =>
+        val next = links.at(page, term.revision, cell)
+        if (term.hover != next) {
+          term.dirty = true
+          term.hover = next
+        }
+        open.traverse_(openLink) *> pointerShape
       }
-    }
+  }
+
+  private def pointerShape: IO[Unit] = {
     val shape =
       if (hovering || onNotice) PointerShape.Pointer
       else if (leftPress.isDefined || (modifiers & Shift) != 0)
@@ -294,13 +307,36 @@ final class Input(
     cancelPress()
   }
 
-  // Motion and clicks can arrive together, before the next frame.
-  private def ctrlLink(): Option[WebUrl] =
-    if ((modifiers & Ctrl) == 0 || linkCell < 0) None
-    else Hover.at(term.screen.page, pointerCell).map(_.url)
+  private def ctrlLink(): Option[LinkPress] = {
+    val cell = linkCell
+    if ((modifiers & Ctrl) == 0 || cell < 0) None
+    else {
+      val page = term.screen.page
+      val uri = links.at(page, term.revision, cell).map(_.uri)
+      Option.when(
+        uri.isDefined || (options.mouse.linkPrefixes.nonEmpty &&
+          links.needsScan(page, term.revision, cell))
+      )(LinkPress(cell, term.revision, uri))
+    }
+  }
 
-  private def openLink(url: WebUrl): IO[Unit] =
-    Processes.openUrl(url, supervisor).handleErrorWith { e =>
+  private def releaseLink(press: LinkPress): IO[Unit] = {
+    val cell = linkCell
+    if ((modifiers & Ctrl) == 0 || cell < 0 || press.revision != term.revision)
+      IO.unit
+    else
+      press.uri match {
+        case Some(uri) =>
+          links
+            .at(term.screen.page, term.revision, cell)
+            .filter(_.uri == uri)
+            .traverse_(h => openLink(h.uri))
+        case None => IO(links.deferClick(press.revision, press.cell, cell))
+      }
+  }
+
+  private def openLink(uri: LinkUri): IO[Unit] =
+    Processes.openUri(uri, supervisor).handleErrorWith { e =>
       term.warn(Notice.link(e))
     }
 
@@ -377,6 +413,7 @@ final class Input(
     val grid = term.grid
     val cell = term.origin + pointerCell
     val link = ctrlLink()
+    val known = link.exists(_.uri.isDefined)
     leftPress = Some(
       LeftPress(
         term.screen.generation,
@@ -388,12 +425,12 @@ final class Input(
     )
     clicks =
       if (
-        link.isEmpty && lastCell == cell && (time - lastClick).toLong.abs < options.mouse.doubleClickMs
+        !known && lastCell == cell && (time - lastClick).toLong.abs < options.mouse.doubleClickMs
       )
         clicks % 3 + 1
       else 1
     lastClick = time
-    lastCell = if (link.isDefined) -1 else cell
+    lastCell = if (known) -1 else cell
     val cols = term.grid.cols
     val first = cell / cols * cols
     val last = first + cols - 1
@@ -440,8 +477,8 @@ final class Input(
       leftPress = None
       autoScroll(0)
       if (p.generation != term.screen.generation) IO.unit
-      else if (!p.dragging && p.link.nonEmpty)
-        p.link.filter(url => ctrlLink().contains(url)).traverse_(openLink)
+      else if (!p.dragging && clicks == 1 && p.link.nonEmpty)
+        p.link.traverse_(releaseLink)
       else if (options.mouse.copyOnSelect && term.anchor >= 0)
         clipboard.copy(serial)
       else IO.unit

@@ -72,7 +72,12 @@ on_output = false          # 有新输出时回到底部
 
 [mouse]
 copy_on_select = false     # 松开左键后复制选区
-open_links = true          # 悬停提示链接，Ctrl + 左键用 xdg-open 打开 HTTP(S) 地址
+open_links = true          # 悬停提示链接，Ctrl + 左键用 xdg-open 打开 URI
+# 仅用于自动识别普通文本，设置为 [] 只保留 OSC 8 链接。
+link_prefixes = [
+  "https://", "http://", "file:/", "ftp://", "ftps://",
+  "ssh://", "sftp://", "mailto:", "tel:", "magnet:",
+]
 middle_click_paste = true  # 粘贴普通 Wayland 剪贴板
 double_click_ms = 350      # 100 到 1000 毫秒
 alternate_scroll = true    # 备用屏未捕获鼠标时，滚轮发送方向键

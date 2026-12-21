@@ -188,13 +188,18 @@ final class Selection(sway: Sway, work: os.Path, device: Seat) {
       "OPENED" -> opened.toString,
     )
     val plain = "https://example.test/a(b)?one=1&two=2#p"
-    val explicit = "https://docs.example.test/中文?a=1&b=2;v=3"
+    val explicit = "data:text/plain;charset=UTF-8,中文?a=1&b=2;v=3"
+    val mail = "mailto:me+tag@example.test?subject=a%20b&body=hi"
+    val file = "file:///tmp/中文%20example.txt"
+    val adjacent = "https://adjacent.test/"
     os.write(
       work / "links",
       "\u001b[?25l\u001b[2J\u001b[H\u001b[48;2;77;12;155m \u001b[0m\n" +
         s"See ($plain).\n" +
         s"\u001b]8;id=hello;$explicit\u001b\\中文 label\u001b]8;;\u001b\\\n" +
-        "\u001b]8;;file:///tmp/example\u0007unsupported\u001b]8;;\u0007",
+        s"$explicit\n" +
+        s"$mail\n\u001b]8;;$file\u0007local file\u001b]8;;\u0007\n" +
+        s"URL:$adjacent\u001b]8;;$file\u0007B\u001b]8;;\u0007",
     )
     def launches(urls: String*): Unit =
       await(s"xdg-open arguments $urls")(
@@ -204,15 +209,17 @@ final class Selection(sway: Sway, work: os.Path, device: Seat) {
     val config = work / "links.toml"
     for (enabled <- Seq(true, false)) {
       os.write.over(opened, "")
-      os.write.over(
+      def configure(prefixes: String = ""): Unit = os.write.over(
         config,
         s"""window.padding_x = 0
 window.padding_y = 0
 mouse.open_links = $enabled
 mouse.copy_on_select = true
 colors.foreground = "#6afed2"
+$prefixes
 """,
       )
+      configure()
       val log = work / "links-log"
       val args = Seq(
         "-c",
@@ -272,9 +279,37 @@ colors.foreground = "#6afed2"
           copied("中文")
           move(1, 3)
           controlClick()
-          waitForFrame("preview to disappear over an unsupported URL")(
+          waitForFrame("no preview over the same URI in plain text")(
             _(right, bottom) != 0x394e68
           )
+          assert(!underlined(1, 3))
+          configure("mouse.link_prefixes = ['DaTa:text/plain']")
+          await("reloaded prefix under stationary pointer")(underlined(1, 3))
+          controlClick()
+          launches(plain, explicit, explicit)
+          configure("mouse.link_prefixes = []")
+          await("automatic links disabled")(!underlined(1, 3))
+          move(1, 5)
+          waitForFrame("OSC 8 file preview")(_(right, bottom) == 0x394e68)
+          controlClick()
+          launches(plain, explicit, explicit, file)
+          move(1, 4)
+          controlClick()
+          assert(!underlined(1, 4))
+          configure()
+          await("default mailto prefix restored")(underlined(1, 4))
+          controlClick()
+          launches(plain, explicit, explicit, file, mail)
+          // No hover wait between motion, click and leaving the line.
+          device.control() {
+            move(6, 6)
+            click()
+            move(1, 2)
+          }
+          launches(plain, explicit, explicit, file, mail, adjacent)
+          move(6, 6)
+          await("plain link next to OSC 8")(underlined(4, 6))
+          assert(!underlined(4 + adjacent.length, 6))
           move(1, 2)
           await("hover after selection")(underlined(5, 2))
           // Change the target between press and release, keeping the label intact.
@@ -283,15 +318,17 @@ colors.foreground = "#6afed2"
           await("URL erased by PTY overwrite")(!underlined(5, 2))
           controlClick()
         } else {
-          controlClick()
-          assert(!underlined(5, 1))
-          move(1, 2)
-          controlClick()
-          assert(!underlined(5, 2))
+          for (row <- Seq(1, 2, 4, 5)) {
+            move(5, row)
+            controlClick()
+            assert(!underlined(5, row))
+          }
           keys("-k", "Return")
         }
         val expected =
-          if (enabled) Seq("1 " + plain, "1 " + explicit) else Seq.empty
+          if (enabled)
+            Seq(plain, explicit, explicit, file, mail, adjacent).map("1 " + _)
+          else Seq.empty
         assert(os.read.lines(opened) == expected)
         keys("-k", "Return")
         if (enabled) {
@@ -300,7 +337,7 @@ colors.foreground = "#6afed2"
           controlClick()
           assert(!underlined(5, 1) && os.read.lines(opened) == expected)
           controlClick(shift = true)
-          launches(plain, explicit, plain)
+          launches(plain, explicit, explicit, file, mail, adjacent, plain)
           keys("-k", "Return")
         }
         finish(term)
@@ -311,7 +348,7 @@ colors.foreground = "#6afed2"
       }
     }
     println(
-      "Plain URL and OSC 8 hover, preview, Ctrl+click argv, drag, overwrite and opt-out passed"
+      "Plain URI and OSC 8 hover, preview, Ctrl+click argv, drag, overwrite and opt-out passed"
     )
   }
 }

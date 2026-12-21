@@ -33,9 +33,13 @@ ln -s "$PWD/out/termi/nativeLink.dest/termi" "$HOME/.local/bin/termi"
 
 ## 超链接
 
-将鼠标移到网址或 OSC 8 链接上可看到下划线。标签隐藏了实际地址时，窗口另一端会预览目标。按住 Ctrl 单击打开，应用捕获鼠标时再加按 Shift。拖选复制的是显示的文字。
+termi 按[配置的前缀](configuration.md#链接识别)自动识别普通文本中的链接，例如 `https://example.org`、`file:///tmp/a%20b.txt` 和 `mailto:me@example.org`。应用通过 OSC 8 指定的目标只需是格式有效的绝对 URI，不受前缀列表限制。
 
-仅允许 HTTP 和 HTTPS，拒绝含用户名或密码的地址。Nix 包提供 `xdg-open`，直接运行 Mill 构建的程序时请确保它在 `PATH` 中。设置 `mouse.open_links = false` 可关闭识别、预览和打开操作。
+鼠标移到文字上时，termi 在后台识别所在的逻辑行。自动折行会拼接，换行符、隐藏文字和 OSC 8 标签会隔开链接。识别期间若内容、视口或配置发生变化，旧结果会被丢弃。为限制单次处理量，自动识别会跳过超过 32,768 个单元格的逻辑行，以及括号嵌套超过 32 层的候选链接。
+
+悬停时链接会显示下划线，OSC 8 的目标会在窗口另一端预览。按住 Ctrl 单击打开，应用捕获鼠标时再加按 Shift。拖选复制的是显示的文字。设置 `mouse.open_links = false` 可关闭识别、预览和打开操作。
+
+点击后，termi 把原始 URI 交给本机的 `xdg-open`，能否打开取决于桌面环境关联的应用。即使链接来自 SSH 远端，也由本机处理，打开前请核对目标。Nix 包提供 `xdg-open`，直接运行 Mill 构建的程序时请确保它在 `PATH` 中。
 
 ## Shell 集成
 

@@ -42,15 +42,118 @@ class LinksSuite extends VtSuite {
     assertEquals(s.link(0), Some(url))
   }
 
-  test(
-    "unsafe schemes, malformed authorities and oversized OSCs never activate"
-  ) {
+  test("default prefixes cover common hierarchical and opaque URIs") {
     List(
-      "https://",
-      "http:///bad",
-      "file:///etc/passwd",
-      "javascript:alert(1)",
+      "file:///tmp/a%20b.txt",
+      "file:/tmp/中文",
+      "file://host/path",
+      "ftp://example.org:21/pub/file",
+      "ssh://alice@[::1]:2222",
+      "sftp://user@example.org/path",
+      "ftps://example.org/",
+      "HTTPS://example.org/",
+      "mailto:me+tag@example.org?subject=a%20b&body=hi",
+      "tel:12345",
+      "magnet:?xt=urn:btih:abc&dn=demo",
+    ).foreach { uri =>
+      val s = new Screen(8, 12, 0)
+      s.split(s"($uri).\r\n" + label(uri, "中文"))
+      val width = Grapheme.cells(uri).map(_.width).sum
+      assertEquals(s.link(0), None, uri)
+      (1 to width).foreach(i => assertEquals(s.link(i), Some(uri), s"$uri: $i"))
+      assertEquals(s.link(width + 1), None, uri)
+      val start = s.page.y * s.page.cols
+      assertEquals(s.link(start + 1), Some(uri), uri)
+      assert(s.at(start).exists(_.preview), uri)
+    }
+  }
+
+  test("OSC 8 accepts absolute URIs independently of automatic prefixes") {
+    List(
+      "git+ssh://git@example.org/repo",
+      "ssh://user:password@host",
       "https://foo@bar.com/",
+      "urn:isbn:9780000000000",
+      "vscode://file/tmp/Main.scala:10:4",
+      "vscode-remote://ssh-remote+host/home/project",
+      "My.App-v2+test:open/文?x=1;y=2#anchor",
+      "JavaScript:alert(1)",
+      "vbscript:msgbox(1)",
+      "data:text/plain,hello",
+    ).foreach { uri =>
+      val s = new Screen(16, 3, 0)
+      s.split(label(uri, "中文"))
+      assertEquals(s.at(1, Nil).map(_.uri.value), Some(uri), uri)
+      assertEquals(s.link(2), Some(uri), uri)
+    }
+  }
+
+  test("custom prefixes replace defaults and match across soft wraps") {
+    val s = new Screen(7, 10, 0)
+    val uri = "My.App-v2+test://host/Open?q=1"
+    s.write(s"($uri).\r\n")
+    val web = s.page.cursor
+    s.write(url)
+    def at(i: Int, prefixes: String*) =
+      s.at(i, prefixes.toList).map(_.uri.value)
+    assertEquals(s.link(1), None)
+    assertEquals(s.link(web), Some(url))
+    assertEquals(at(web), None)
+    assertEquals(at(web, "my.app-v2+test:"), None)
+    assertEquals(at(1, "my.app-v2+test://host/open"), None)
+    for (i <- 1 to uri.length)
+      assertEquals(at(i, "MY.APP-v2+test://host/Open"), Some(uri))
+    assertEquals(at(1, "my.app-v2+test:"), Some(uri))
+  }
+
+  test("plain text distinguishes URI boundaries from diagnostics and names") {
+    List(
+      "Main.scala:42:7",
+      "localhost:8080",
+      "std::vector",
+      "key:value",
+      "unknown://example.org/",
+      "not_https://example.org/",
+      "1bad://host",
+      "not_a_scheme:thing",
+      "name:",
+      "http:missing-host",
+      "javascript:alert(1)",
+    ).foreach { text =>
+      val s = new Screen(32, 2, 0)
+      s.write(text)
+      text.indices.foreach(i => assertEquals(s.link(i), None, text))
+    }
+    val s = new Screen(40, 3, 0)
+    s.write("link=custom:open\r\n" + label("app.v2:42", "go"))
+    assertEquals(s.link(4), None)
+    assertEquals(s.link(5), None)
+    assertEquals(
+      s.at(5, List("custom:")).map(_.uri.value),
+      Some("custom:open"),
+    )
+    assertEquals(s.link(40), Some("app.v2:42"))
+  }
+
+  test("relative or malformed targets and oversized OSCs never activate") {
+    List(
+      "",
+      "/tmp/path",
+      "relative/path",
+      "//example.org/path",
+      "mailto:",
+      "1bad:example",
+      "not_a_scheme:example",
+      "-option:example",
+      "a://",
+      "custom:with space",
+      "custom:with\\backslash",
+      "file:///tmp/bad%2",
+      "file:///tmp/bad%zz",
+      "ssh://host:bad",
+      "ssh://user@@host",
+      "custom://[bad-ip]/path",
+      "https://",
       "https://foo\nbar",
       "https://foo:99999",
       "https://unsafe.invalid @example.org",
@@ -58,12 +161,12 @@ class LinksSuite extends VtSuite {
       "https://example.org/" + "x" * 10000,
       "https://example.org/" + "字" * 3000,
     ).foreach { bad =>
-      assertEquals(WebUrl.parse(bad), None)
+      assertEquals(LinkUri.parse(bad), None, bad)
       val s = new Screen(12, 4, 0)
       s.write(label(bad, "bad"))
       assertEquals(s.link(0), None)
     }
-    assert(WebUrl.parse("HTTPS://localhost:8080/a?b=c&d=e").isDefined)
+    assert(LinkUri.parse("HTTPS://localhost:8080/a?b=c&d=e").isDefined)
     val disabled = new Screen(12, 4, 0, linksEnabled = false)
     disabled.write(label(url, "disabled"))
     assertEquals(disabled.link(0), None)
@@ -90,6 +193,29 @@ class LinksSuite extends VtSuite {
     s.write("\u001b[2J\u001b[Hhttp://a.example/test/12\r\nnext")
     assertEquals(s.link(0), Some("http://a.example/test/12"))
     assertEquals(s.link(24), None)
+  }
+
+  test("adjacent Markdown links without spaces have independent targets") {
+    val first = "https://en.wikipedia.org/wiki/Large_language_model"
+    val second = "https://en.wikipedia.org/wiki/AI_slop"
+    for (cols <- List(120, 23)) {
+      val s = new Screen(cols, 8, 0)
+      s.write(s"[a]($first)制作的[b](")
+      val start = s.page.cursor
+      s.write(s"$second)")
+      assertEquals(s.link(4), Some(first))
+      assertEquals(s.link(4 + first.length), None)
+      assertEquals(s.link(start - 1), None)
+      second.indices.foreach(i => assertEquals(s.link(start + i), Some(second)))
+      assertEquals(s.link(start + second.length), None)
+    }
+  }
+
+  test("a nested URL after balanced brackets stays part of the outer URL") {
+    val uri = "https://[::1]/a(b)?next=https://example.org/"
+    val s = new Screen(18, 4, 0)
+    s.write(uri)
+    assertEquals(s.link(uri.length - 1), Some(uri))
   }
 
   test("URLs can cross the viewport and live-grid boundaries") {

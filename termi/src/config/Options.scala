@@ -1,6 +1,6 @@
 package termi.config
 
-import termi.vt.CursorShape
+import termi.vt.{CursorShape, LinkUri}
 
 final case class WindowOptions(
     title: String,
@@ -66,6 +66,7 @@ final case class Scrolling(
 final case class MouseOptions(
     copyOnSelect: Boolean,
     openLinks: Boolean,
+    linkPrefixes: List[String],
     middlePaste: Boolean,
     doubleClickMs: Int,
     alternateScroll: Boolean,
@@ -118,6 +119,30 @@ final case class Options(
 object Options {
   import Toml.Table
   import WindowMode.*
+
+  private val defaultLinkPrefixes = List(
+    "https://",
+    "http://",
+    "file:/",
+    "ftp://",
+    "ftps://",
+    "ssh://",
+    "sftp://",
+    "mailto:",
+    "tel:",
+    "magnet:",
+  )
+
+  private def linkPrefixes(value: Toml.Value): List[String] = {
+    val prefixes = value.strings
+    prefixes.zipWithIndex.foreach { (prefix, i) =>
+      if (!LinkUri.validPrefix(prefix))
+        throw new ConfigError(
+          s"${value.name}[$i]: expected a URI prefix such as 'https://' or 'mailto:'"
+        )
+    }
+    prefixes.distinct
+  }
 
   private def palette(t: Table, defaults: Int*): Array[Int] =
     List("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
@@ -249,6 +274,7 @@ object Options {
       MouseOptions(
         t.bool("copy_on_select", false),
         t.bool("open_links", true),
+        t.take("link_prefixes").fold(defaultLinkPrefixes)(linkPrefixes),
         t.bool("middle_click_paste", true),
         t.int("double_click_ms", 350, 100, 1000),
         t.bool("alternate_scroll", true),

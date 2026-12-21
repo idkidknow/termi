@@ -166,7 +166,7 @@ final class Loop(
             )
           // Process the configure triggered by the first map before EGL takes a buffer.
           val canActivate = !waiting || !firstFeedback
-          val poll = poller.waitFor(deadline)
+          val poll = input.await(poller.waitFor(deadline))
           val events = watch match {
             case Some(w)
                 if !display.busy && term.screen.syncDeadline == Long.MaxValue =>

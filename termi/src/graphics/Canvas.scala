@@ -271,13 +271,13 @@ private[termi] final class Painter(
 
   private def preview(link: Hover): Unit = {
     if (grid.rows < 2) return
-    val url = link.url.value
+    val uri = link.uri.value
     val row = if (link.row < grid.rows / 2) grid.rows - 1 else 0
     val y = grid.padY + row * grid.ch
     var x = grid.padX
     val limit = x + grid.textWidth
     canvas.rect(x, y, grid.textWidth, grid.ch, colors.selection)
-    val cells = Grapheme.cells(url)
+    val cells = Grapheme.cells(uri)
     while (cells.hasNext && x < limit) {
       val cell = cells.next()
       val width = cell.width * grid.cw

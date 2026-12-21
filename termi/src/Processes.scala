@@ -259,13 +259,13 @@ object Processes {
 
   /** Cancel only the waiter on close. The desktop application can outlive us.
    */
-  def openUrl(url: vt.WebUrl, supervisor: Supervisor[IO]): IO[Unit] =
+  def openUri(uri: vt.LinkUri, supervisor: Supervisor[IO]): IO[Unit] =
     IO.uncancelable { _ =>
       IO.blocking {
         Zone {
           spawn(
             "xdg-open",
-            List(url.value),
+            List(uri.value),
             c"/dev/null",
             unistd.environ,
             None,

@@ -90,7 +90,7 @@ class ControlsSuite extends VtSuite {
 
   test("live links share one budget regardless of the number of cells") {
     val pool = new LinkBudget(350)
-    val url = WebUrl.parse("https://example.org/").get
+    val url = LinkUri.parse("https://example.org/").get
     val first = pool.create(url, None).get
     val second = pool.create(url, None).get
     assertEquals(pool.create(url, None), None)

@@ -76,6 +76,19 @@ toggle_fullscreen = "F9"
 | `scrolling.history` | 调小上限会立即丢弃超出的最早记录 |
 | `window.app_id`、`window.mode`、`window.columns`、`window.rows`、`keyboard.ime`、`[shell]` 和 `[env]` | 仅新窗口使用这些值 |
 
+## 链接识别
+
+`mouse.link_prefixes` 指定普通文本中自动识别的 URI 前缀。默认值见[完整示例](../config.example.toml)。下面的设置只自动识别网页、邮件和指定的编辑器链接。
+
+```toml
+[mouse]
+link_prefixes = ["https://", "http://", "mailto:", "vscode://file/"]
+```
+
+列表会替换全部默认前缀，保存后对已显示的文本也生效。每项都要包含协议名和冒号。协议名忽略大小写，冒号之后按原文匹配。例如 `file:/` 可以匹配 `file:/tmp/a` 和 `file:///tmp/a`。
+
+设置 `link_prefixes = []` 只保留应用通过 OSC 8 指定的链接。设置 `open_links = false` 则关闭两种链接的识别、预览和打开操作。
+
 ## 自定义快捷键
 
 `[keybindings]` 下的每个值会替换对应动作的全部默认绑定。可以指定一个组合键或字符串数组，用 `[]` 取消绑定。修饰键需完全匹配，可用 Ctrl、Alt、Shift、Super 和 XKB 键名。同一组合键只能绑定一次，桌面合成器可能会先处理某些键。

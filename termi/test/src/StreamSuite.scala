@@ -88,8 +88,8 @@ class StreamSuite extends VtSuite {
         val right = y(col)
         if (
           left != right && (left.copy(link = None) != right.copy(link = None) ||
-            left.link.map(l => (l.id, l.url)) != right.link
-              .map(l => (l.id, l.url)))
+            left.link.map(l => (l.id, l.uri)) != right.link
+              .map(l => (l.id, l.uri)))
         )
           fail(s"cell $col,$row differs: $left vs $right: $clue")
         col += 1

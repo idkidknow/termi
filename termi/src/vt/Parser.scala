@@ -123,7 +123,7 @@ private[vt] final class Parser(screen: Screen) {
           clipboard = Some(new Osc52)
         else discard = true
       case None if cp >= 0x20 && cp != 0x7f =>
-        append(cp, WebUrl.maxBytes + 2)
+        append(cp, LinkUri.maxBytes + 2)
       case None if state == Osc =>
         // Stripping controls can turn a malformed OSC into a valid clipboard write or URL.
         allowCopy = false
