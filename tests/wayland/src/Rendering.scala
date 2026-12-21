@@ -157,6 +157,7 @@ private object Rendering {
           sway.persistentKeyboard {
             device.move(500, 400)
             val test = new Rendering(sway, work, device)
+            test.animation()
             for (spacing <- Seq(0, 2))
               compare(
                 test.exercise(false, spacing),
@@ -203,6 +204,140 @@ private final class Rendering(sway: Sway, work: os.Path, device: Seat) {
     }
     move(6 * cellWidth)
     device.click()
+  }
+
+  private def animation(): Unit = {
+    val dir = work / "animation"
+    val config = dir / "config.toml"
+    os.write(
+      config,
+      """font.family = "JetBrains Mono"
+font.size = 16
+font.line_spacing = 1
+font.ligatures = true
+window.padding_x = 0
+window.padding_y = 0
+window.opacity = 0.75
+colors.cursor = "#ff0077"
+colors.cursor_text = "#112233"
+cursor.animation.enabled = true
+cursor.animation.duration_ms = 1000
+""",
+      createFolders = true,
+    )
+    val pink = 0xff0077
+    val w = cellWidth
+    val h = cellHeight
+    val hide = csi + "?25l"
+    val show = csi + "?25h"
+    val home = csi + "H"
+    RawTerminal(sway, dir, Some(config)) { exchange =>
+      await("animation GPU frame")(seen(dir / "stderr", "first-swap"))
+      // Repeat the same cell so two static frames supply the exact expected
+      // pixels for any split of a glyph, including antialiasing and opacity.
+      exchange(hide + page(Seq.fill(6)(csi + "4;9m" + "H" * 6 + reset)) + home)
+      val plain = waitForFrame("ordinary glyphs")(f =>
+        f(0, 0) != pink && f(0, h / 2) != f(0, 0)
+      )
+      exchange(show)
+      val origin = waitForFrame("static block")(_(0, 0) == pink)
+      def slide(horizontal: Boolean): Unit = {
+        val dest = if (horizontal) "1;6" else "6;1"
+        val step = if (horizontal) w else h
+        assert(exchange(csi + dest + "H" + csi + "6n") == csi + dest + "R")
+        def edge(f: Frame) = (0 until 6 * step).indexWhere(i =>
+          (if (horizontal) f(i, 0) else f(0, i)) == pink
+        )
+        val mid = waitForFrame("block across two glyphs") { f =>
+          val a = edge(f)
+          a > 0 && a < 4 * step && a % step >= step / 3 && a % step <= 2 * step / 3 &&
+          (horizontal || origin(0, a % h - 1) == pink)
+        }
+        val offset = edge(mid)
+        for (y <- 0 until 6 * h; x <- 0 until 6 * w) {
+          val covered =
+            if (horizontal) y < h && x >= offset && x < offset + w
+            else x < w && y >= offset && y < offset + h
+          val expected = if (covered) origin(x % w, y % h) else plain(x, y)
+          assert(
+            mid(x, y) == expected,
+            (horizontal, x, y, offset, mid(x, y), expected),
+          )
+        }
+        val end =
+          waitForFrame("block reaches destination")(f => edge(f) == 5 * step)
+        exchange(hide)
+        waitForFrame("cursor hidden")(_.pixels == plain.pixels)
+        exchange(show)
+        waitForFrame("same frame after static redraw")(_.pixels == end.pixels)
+        exchange(hide + home)
+        waitForFrame("reset while hidden")(_.pixels == plain.pixels)
+        exchange(show)
+        waitForFrame("stationary start")(_.pixels == origin.pixels)
+      }
+      slide(horizontal = true)
+      slide(horizontal = false)
+      exchange(csi + "6 q")
+      waitForFrame("beam shape")(f => f(0, 0) == pink && f(2, 0) != pink)
+      exchange(csi + "50G")
+      waitForFrame("moving beam")(f => (80 to 400).exists(x => f(x, 0) == pink))
+      exchange(hide)
+      waitForFrame("cancel beam in flight")(_.pixels == plain.pixels)
+      exchange(csi + "4 q" + show)
+      waitForFrame("resume as underline from the last visible position")(f =>
+        (80 until 48 * w).exists(x => f(x, h - 1) == pink)
+      )
+      waitForFrame("underline at target")(_(49 * w, h - 1) == pink)
+      exchange(home)
+      waitForFrame("moving underline")(f =>
+        (80 to 400).exists(x => f(x, h - 1) == pink)
+      )
+      exchange(csi + "?1049h" + csi + "3;3H")
+      waitForFrame("slide on screen switch")(f =>
+        (h until 3 * h - 1).exists(y =>
+          (2 * w until 50 * w).exists(x => f(x, y) == pink)
+        )
+      )
+      waitForFrame("underline on alternate screen")(_(2 * w, 3 * h - 1) == pink)
+      exchange(
+        csi + "?1049l" + page(
+          Seq("中" + "x->e\u0301👩‍💻" * 7)
+        ) + csi + "2 q" + csi + "1;2H"
+      )
+      waitForFrame("block covers both halves of a wide glyph")(f =>
+        f(0, 0) == pink && f(2 * w - 1, 0) == pink && f(2 * w, 0) != pink
+      )
+      device.move(3 * w, h / 2)
+      device.press()
+      device.move(40 * w, h / 2)
+      device.release()
+      val selected =
+        waitForFrame("selection across shaped runs")(_(3 * w, 0) == 0x394e68)
+      exchange(csi + "46G")
+      val crossing = waitForFrame("wide block sliding over selection")(f =>
+        (8 * w until 33 * w).exists(x => f(x, 0) == pink)
+      )
+      assert((0 until 46 * w).count(x => crossing(x, 0) == pink) == 2 * w)
+      assert(crossing(4 * w, 0) == selected(4 * w, 0))
+      waitForFrame("narrow block after arrival")(f =>
+        f(45 * w, 0) == pink && f(46 * w, 0) != pink
+      )
+      exchange("\r\n")
+      waitForFrame("slide back across the line on CRLF")(f =>
+        (10 * w until 35 * w).exists(x => f(x, h) == pink)
+      )
+      waitForFrame("block at next line")(_(0, h) == pink)
+      device.ime("p", active = true)
+      waitForFrame("preedit at logical position")(_(0, h) == 0x30445e)
+      exchange(csi + "8;3H")
+      waitForFrame("preedit tracks the new position while the cursor moves")(
+        f =>
+          f(2 * w, 7 * h) == 0x30445e &&
+            (3 * h until 6 * h).exists(y =>
+              (0 until 3 * w).exists(x => f(x, y) == pink)
+            )
+      )
+    }
   }
 
   private def interactive(initial: Frame): Unit = {
@@ -276,6 +411,7 @@ font.size = ${if (fira) 19 else 16}
 font.line_spacing = 1
 font.letter_spacing = $spacing
 font.ligatures = $enabled
+cursor.animation.enabled = $enabled
 cursor.shape = "beam"
 cursor.blink_interval_ms = 200
 mouse.copy_on_select = true
@@ -292,7 +428,10 @@ $oversized""",
       await("rendering window", timeoutMs = 15000)(
         seen(log, "first-swap") && frame()(0, 0) == marker
       )
-      val initial = frame()
+      val initial = waitForFrame("initial beam at row 13, column 2") { f =>
+        val (w, h) = f.cellSize()
+        f(w, 12 * h) == 0xc6d5e9 && f(w, 12 * h - 1) != 0xc6d5e9
+      }
       if (!fira) {
         for (y <- 0 until cellHeight; x <- 0 until cellWidth + spacing)
           assert(initial(x, y) == marker, "Scaled first frame")

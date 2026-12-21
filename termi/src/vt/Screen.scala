@@ -11,6 +11,7 @@ private[termi] final case class View(
     y: Int,
     cursorVisible: Boolean,
     shape: CursorShape,
+    blink: Boolean,
     reverseVideo: Boolean,
     colors: Colors,
 )
@@ -90,10 +91,13 @@ final class Screen(
       page.y,
       cursorVisible,
       shape,
+      blink,
       reverseVideo,
       theme.current,
     )
   private[termi] def display: View = held.getOrElse(view(page.visible))
+  private[termi] def displayBlinking: Boolean =
+    held.fold(blink && cursorVisible)(v => v.blink && v.cursorVisible)
 
   private def sync(on: Boolean): Unit = {
     if (on && held.isEmpty) {

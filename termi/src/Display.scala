@@ -5,6 +5,7 @@ import cats.effect.std.NonEmptyHotswap
 import scala.concurrent.ExecutionContext
 import termi.config.Options
 import termi.graphics.*
+import termi.vt.View
 import wayland4s.cats.client.protocol.*
 import wayland4s.egl.cats.EglWindow
 import wayland4s.protocols.cats.client.wp.presentation_time.*
@@ -144,10 +145,15 @@ final class Display(
     }
   }
 
-  def draw(term: Terminal, fonts: NonEmptyHotswap[IO, Fonts]): IO[Unit] = {
+  def draw(
+      term: Terminal,
+      fonts: NonEmptyHotswap[IO, Fonts],
+      view: View,
+      moving: Option[CursorRect],
+  ): IO[Unit] = {
     val g = term.grid
     def paint(canvas: Canvas): IO[Unit] = fonts.get.use { font =>
-      IO(new Painter(term, font, canvas).draw())
+      IO(new Painter(term, font, canvas, view, moving).draw())
     }
     val hasOutput = !term.firstOutput
     def submittedFrame(gpu: Boolean): Unit = {

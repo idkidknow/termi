@@ -76,6 +76,20 @@ toggle_fullscreen = "F9"
 | `scrolling.history` | 调小上限会立即丢弃超出的最早记录 |
 | `window.app_id`、`window.mode`、`window.columns`、`window.rows`、`keyboard.ime`、`[shell]` 和 `[env]` | 仅新窗口使用这些值 |
 
+## 光标平移
+
+默认关闭。开启后，文本光标沿直线滑到目标位置。连续输入时从当前显示位置转向最新目标。应用查询光标位置和输入法定位仍立即使用目标格。
+
+```toml
+[cursor.animation]
+enabled = true
+duration_ms = 60
+```
+
+`duration_ms` 可省略，默认 60 毫秒，范围为 1 到 1000 毫秒。修改时长从下一次移动生效，关闭动画时光标立即到位。
+
+开启后，只要显示位置改变就会平移，包括回车换行、自动折行、滚动和切屏。光标隐藏或闪烁熄灭时保留上次显示的位置，重新出现时从那里移向新位置。
+
 ## 链接识别
 
 `mouse.link_prefixes` 指定普通文本中自动识别的 URI 前缀。默认值见[完整示例](../config.example.toml)。下面的设置只自动识别网页、邮件和指定的编辑器链接。

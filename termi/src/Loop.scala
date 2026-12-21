@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import fs2.Stream
 import scala.concurrent.ExecutionContext
 import termi.config.{ConfigWatch, FontOptions, Options}
-import termi.graphics.Fonts
+import termi.graphics.{CursorMotion, Fonts}
 import termi.input.{Clipboard, Input}
 import wayland4s.cats.client.ClientConnection.TryFlushResult
 import wayland4s.cats.client.protocol.*
@@ -30,6 +30,7 @@ final class Loop(
   private var blocked = false
   private var initial = true
   private var firstFeedback = true
+  private val motion = new CursorMotion
 
   private val frameEvents =
     WlCallback.events[IO].collect { case (_, WlCallback.Event.Done(_)) =>
@@ -70,6 +71,7 @@ final class Loop(
         IO {
           input.configure(next)
           term.configure(next)
+          if (next.cursor.animationMs == 0) motion.reset()
           term.clearNotice(Notice.Source.Config)
           if (
             fontChanged || before.paddingX != after.paddingX || before.paddingY != after.paddingY
@@ -135,15 +137,27 @@ final class Loop(
 
   private def draw: IO[Unit] = IO.defer {
     if (
-      !term.dirty || waiting || display.busy || win.closed || (initial && term.firstOutput && Clock
+      (!term.dirty && !motion.active) || waiting || display.busy || win.closed || (initial && term.firstOutput && Clock
         .now() < term.firstDeadline)
     ) IO.unit
-    else
+    else {
+      val view = term.display
+      val moving =
+        if (options.cursor.animationMs == 0) None
+        else
+          motion.step(
+            view,
+            term.grid,
+            options.cursor.animationMs,
+            Clock.now(),
+            term.cursorOn,
+          )
       frames.swap(win.surface.frame.managed.map(Some(_))) *>
         IO {
           waiting = true
           initial = false
-        } *> display.draw(term, fonts)
+        } *> display.draw(term, fonts, view, moving)
+    }
   }
 
   private def waitForEvents: IO[Int] = c.defaultQueue.prepareRead.use {

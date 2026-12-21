@@ -23,6 +23,7 @@ object Main {
             protocols.shell()
             configuration.notices()
             configuration.live()
+            configuration.animation()
             protocols.colors()
             protocols.clipboard()
             protocols.keyboard()

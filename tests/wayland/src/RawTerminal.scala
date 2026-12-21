@@ -24,7 +24,9 @@ object RawTerminal {
       result
     }
     val mode = if (capabilities) "capabilities" else "exchange"
-    val args = config.toSeq.flatMap(path => Seq("-c", path.toString)) ++ Seq(
+    val args = Seq("--timings") ++ config.toSeq.flatMap(path =>
+      Seq("-c", path.toString)
+    ) ++ Seq(
       "-e",
       probe.toString,
       mode,

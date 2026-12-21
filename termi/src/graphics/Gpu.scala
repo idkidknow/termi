@@ -78,13 +78,15 @@ private[termi] final class Gpu private[graphics] (
   def rect(left: Int, top: Int, width: Int, height: Int, color: Int): Unit =
     quad(left, top, width, height, color, White)
 
-  protected def image(
+  private[graphics] def image(
       g: Glyph,
       left: Int,
       top: Int,
       color: Int,
       sourceX: Int,
+      sourceY: Int,
       width: Int,
+      height: Int,
   ): Unit =
     if (g.width < Size && g.height < Size) {
       val slot = slots.getOrElse(g.id, upload(g))
@@ -92,9 +94,10 @@ private[termi] final class Gpu private[graphics] (
         left,
         top,
         width,
-        g.height,
+        height,
         if (g.colored) 0xffffff else color,
-        if (sourceX == 0) slot else Slot(slot.u + sourceX, slot.v),
+        if (sourceX == 0 && sourceY == 0) slot
+        else Slot(slot.u + sourceX, slot.v + sourceY),
       )
     }
 

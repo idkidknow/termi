@@ -54,6 +54,7 @@ final case class CursorOptions(
     unfocused: CursorShape,
     blink: Boolean,
     intervalMs: Int,
+    animationMs: Int,
 )
 
 final case class Scrolling(
@@ -260,6 +261,10 @@ object Options {
           ),
         t.bool("blink", false),
         t.int("blink_interval_ms", 600, 100, 5000),
+        t.section("animation") { a =>
+          val duration = a.int("duration_ms", 60, 1, 1000)
+          if (a.bool("enabled", false)) duration else 0
+        },
       )
     },
     scrolling = root.section("scrolling") { t =>

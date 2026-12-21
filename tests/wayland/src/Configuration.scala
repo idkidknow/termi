@@ -154,6 +154,7 @@ colors.normal.red = "#ff0080"
 colors.cursor = "#00ed00"
 cursor.shape = "beam"
 cursor.unfocused_shape = "hidden"
+cursor.animation.enabled = true
 cursor.blink = true
 cursor.blink_interval_ms = 160
 """,
@@ -288,6 +289,55 @@ cursor.blink_interval_ms = 160
     println(
       "Startup, reload and link errors, dismissal and PTY isolation passed"
     )
+  }
+
+  def animation(): Unit = {
+    val dir = work / "motion-reload"
+    val config = dir / "config.toml"
+    val base = """window.padding_x = 0
+window.padding_y = 0
+colors.cursor = "#00ed00"
+cursor.blink_interval_ms = 1500
+"""
+    os.write(config, base, createFolders = true)
+    RawTerminal(sway, dir, Some(config)) { exchange =>
+      await("GPU before enabling animation")(seen(dir / "stderr", "first-swap"))
+      val green = 0x00ed00
+      val csi = "\u001b["
+      val style = "\u001bP$q q\u001b\\"
+      exchange(csi + "41m " + csi + "0m" + csi + "2;1H" + csi + "6 q")
+      val initial = waitForFrame("steady beam")(_(0, 0) == 0xe86b71)
+      val (cw, ch) = initial.cellSize()
+      def reload(title: String, enabled: Boolean, duration: Int): Unit = {
+        os.write.over(
+          config,
+          base + s"""window.title = "$title"
+cursor.animation.enabled = $enabled
+cursor.animation.duration_ms = $duration
+""",
+        )
+        await(title)(current().exists(_("name").str == title))
+      }
+      reload("animated", true, 1000)
+      assert(exchange(csi + "41G" + style) == "\u001bP1$r6 q\u001b\\")
+      def moving(f: Frame) = f(40 * cw, ch) != green &&
+        (cw until 40 * cw).exists(x => f(x, ch) == green)
+      waitForFrame("enabled by reload")(moving)
+      reload("shorter", true, 1)
+      assert(moving(screenshot()), "Reload changed an in-flight duration")
+      reload("disabled", false, 1000)
+      waitForFrame("disable at target")(f =>
+        f(40 * cw, ch) == green && f(40 * cw + cw / 2, ch) != green
+      )
+      exchange(csi + "5 q")
+      waitForFrame("beam in off phase")(_(40 * cw, ch) != green)
+      reload("blink", true, 60)
+      assert(
+        screenshot()(40 * cw, ch) != green,
+        "Enabling animation reset blinking",
+      )
+      assert(exchange(style) == "\u001bP1$r5 q\u001b\\")
+    }
   }
 
   def live(): Unit = {

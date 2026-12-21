@@ -10,6 +10,7 @@ import termi.vt.{
   Hover,
   Line,
   Underline,
+  View,
 }
 
 /** After finish(), the loop may mutate the grid or release fonts even during a
@@ -18,13 +19,17 @@ import termi.vt.{
 private[termi] trait Canvas {
   def begin(grid: Grid, background: Int, opacity: Float): Unit
   def rect(x: Int, y: Int, width: Int, height: Int, color: Int): Unit
-  protected def image(
+  def background(x: Int, y: Int, width: Int, height: Int, color: Int): Unit =
+    rect(x, y, width, height, color)
+  private[graphics] def image(
       glyph: Glyph,
       x: Int,
       y: Int,
       color: Int,
       sourceX: Int,
+      sourceY: Int,
       width: Int,
+      height: Int,
   ): Unit
   def finish(): Unit
 
@@ -41,7 +46,16 @@ private[termi] trait Canvas {
     val start = left.max(clipLeft)
     val width = (left + g.width).min(clipRight) - start
     if (g.image != null && width > 0 && g.height > 0)
-      image(g, start, rowTop + baseline - g.top, color, start - left, width)
+      image(
+        g,
+        start,
+        rowTop + baseline - g.top,
+        color,
+        start - left,
+        0,
+        width,
+        g.height,
+      )
   }
 }
 
@@ -49,24 +63,28 @@ private[termi] final class Painter(
     term: Terminal,
     fonts: Fonts,
     canvas: Canvas,
+    view: View,
+    moving: Option[CursorRect],
 ) {
-  private val screen = term.screen
-  private val view = screen.display
   private val colors = view.colors
   private val grid = term.grid
   private val thick = (grid.ch / 16).max(1)
   private val activeShape =
-    if (!view.cursorVisible) CursorShape.Hidden
-    else if (term.focused) view.shape
-    else term.options.cursor.unfocused
+    if (view.cursorVisible) view.shape else CursorShape.Hidden
   // Keep a stable run boundary while the cursor blinks.
   private val caretIndex =
     if (activeShape == CursorShape.Hidden) -1 else view.y * grid.cols + view.x
-  private val shape = if (term.cursorOn) activeShape else CursorShape.Hidden
+  private val shape =
+    if (term.cursorOn && moving.isEmpty) activeShape else CursorShape.Hidden
+  private val cells = moving match {
+    case Some(rect) if activeShape == CursorShape.Block =>
+      new BlockCanvas(canvas, rect, colors)
+    case _ => canvas
+  }
   private val origin = view.top * grid.cols
 
   def draw(): Unit = {
-    canvas.begin(grid, colors.background, term.options.window.opacity.toFloat)
+    cells.begin(grid, colors.background, term.options.window.opacity.toFloat)
     var row = 0
     while (row < grid.rows) {
       val line = view.visible(row)
@@ -74,12 +92,13 @@ private[termi] final class Painter(
       while (col < grid.cols) col += paint(line, row, col)
       row += 1
     }
+    moving.foreach(r => cursor(r.x, r.y, r.width, activeShape))
     term.hover.filter(_.preview).foreach(preview)
     if (term.preedit.nonEmpty) preedit()
     term.notice.foreach(notice)
     if (term.flashUntil != 0)
       canvas.rect(0, 0, grid.width, 2 * thick, colors.bell)
-    canvas.finish()
+    cells.finish()
   }
 
   private def isSelected(index: Int, span: Int): Boolean =
@@ -147,17 +166,17 @@ private[termi] final class Painter(
         else if (selected) colors.selection
         else if (reverse) fg
         else bg
-      canvas.rect(x, y, width, grid.ch, fill)
+      cells.background(x, y, width, grid.ch, fill)
     }
     if (!pen.conceal) {
       if (span > cell.width) {
         val text = new String(
           Array.tabulate(span)(i => line(col + i).code.toChar)
         )
-        fonts.drawRun(canvas, pen.fontStyle, text, x, y, ink)
+        fonts.drawRun(cells, pen.fontStyle, text, x, y, ink)
       } else if (!cell.blank && (cell.code != ' ' || cell.combining.nonEmpty))
         fonts.draw(
-          canvas,
+          cells,
           pen.fontStyle,
           cell.code,
           cell.combining,
@@ -173,11 +192,12 @@ private[termi] final class Painter(
           width,
           pen.underline,
           pen.underlineColor.resolve(ink, colors.palette),
+          if (pen.underlineColor == Color.Default) cells else canvas,
         )
-      else if (hover) underline(x, y, width, Underline.Single, ink)
-      if (pen.strike) canvas.rect(x, y + grid.ch / 2, width, thick, ink)
+      else if (hover) underline(x, y, width, Underline.Single, ink, cells)
+      if (pen.strike) cells.rect(x, y + grid.ch / 2, width, thick, ink)
     }
-    if (caret) cursor(x, y, width)
+    if (caret) cursor(x, y, width, shape)
     span
   }
 
@@ -188,10 +208,11 @@ private[termi] final class Painter(
       width: Int,
       style: Underline,
       color: Int,
+      target: Canvas,
   ): Unit = {
     val bottom = y + grid.ch
     def stroke(offset: Int, left: Int = x, length: Int = width): Unit =
-      canvas.rect(left, (bottom - offset * thick).max(y), length, thick, color)
+      target.rect(left, (bottom - offset * thick).max(y), length, thick, color)
 
     style match {
       case Underline.Off => ()
@@ -223,10 +244,10 @@ private[termi] final class Painter(
     }
   }
 
-  private def cursor(x: Int, y: Int, width: Int): Unit = {
+  private def cursor(x: Int, y: Int, width: Int, style: CursorShape): Unit = {
     def underline() =
       canvas.rect(x, y + grid.ch - thick, width, thick, colors.cursor)
-    shape match {
+    style match {
       case CursorShape.Underline => underline()
       case CursorShape.Beam =>
         canvas.rect(x, y, thick + 1, grid.ch, colors.cursor)

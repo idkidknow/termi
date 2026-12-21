@@ -117,6 +117,8 @@ font.bold_italic_family = "monospace"
 colors.cursor_text = "#ffffff"
 cursor.unfocused_shape = "hollow"
 cursor.blink_interval_ms = 5000
+cursor.animation.enabled = true
+cursor.animation.duration_ms = 1000
 scrolling.history = 0
 mouse.open_links = false
 mouse.link_prefixes = []
@@ -127,6 +129,8 @@ keybindings.toggle_fullscreen = []
 shell.working_directory = "."
 """,
     )
+    check("-c", manual.last)
+    os.write.over(manual, "[cursor.animation]\nduration_ms = 1\n")
     check("-c", manual.last)
     os.write.over(auto, "")
     assert(check().contains(auto.toString))
@@ -164,6 +168,10 @@ shell.working_directory = "."
       "scrolling.history=-1" -> "scrolling.history",
       "cursor.shape=\"bad\"" -> "cursor.shape",
       "cursor.blink=\"true\"" -> "cursor.blink",
+      "cursor.animation.enabled=1" -> "cursor.animation.enabled",
+      "cursor.animation.duration_ms=0" -> "cursor.animation.duration_ms",
+      "cursor.animation.duration_ms=1001" -> "cursor.animation.duration_ms",
+      "cursor.animation.duration_ms=1.5" -> "cursor.animation.duration_ms",
       "shell.args=[\"a\", 3]" -> "shell.args",
       "shell.working_directory=\"missing-dir\"" -> "shell.working_directory",
       "env.FOO=false" -> "env.FOO",

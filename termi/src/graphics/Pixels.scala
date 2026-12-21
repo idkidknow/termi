@@ -42,7 +42,7 @@ private[termi] object Pixels {
       "cannot allocate glyph image",
     )
     try {
-      composite(Src, g, white, image, 0, 0, 0, g.width)
+      composite(Src, g, white, image, 0, 0, 0, 0, g.width, g.height)
       upload(pixman_image_get_data(image))
     } finally pixman_image_unref(image)
   }
@@ -55,7 +55,9 @@ private[termi] object Pixels {
       x: Int,
       y: Int,
       sourceX: Int,
+      sourceY: Int,
       width: Int,
+      height: Int,
   ): Unit = {
     val source = if (g.colored) g.image else tint
     val mask = if (g.colored) null else g.image
@@ -65,13 +67,13 @@ private[termi] object Pixels {
       mask,
       dest,
       sourceX,
-      0,
+      sourceY,
       sourceX,
-      0,
+      sourceY,
       x,
       y,
       width,
-      g.height,
+      height,
     )
   }
 
@@ -100,16 +102,18 @@ private[termi] object Pixels {
     def rect(x: Int, y: Int, width: Int, height: Int, rgb: Int): Unit =
       fill(x, y, width, height, rgb, 1f)
 
-    protected def image(
+    private[graphics] def image(
         g: Glyph,
         x: Int,
         y: Int,
         rgb: Int,
         sourceX: Int,
+        sourceY: Int,
         width: Int,
+        height: Int,
     ): Unit = {
       val tint = if (g.colored) null else solid(rgb)
-      try composite(Over, g, tint, dest, x, y, sourceX, width)
+      try composite(Over, g, tint, dest, x, y, sourceX, sourceY, width, height)
       finally if (tint != null) pixman_image_unref(tint)
     }
 

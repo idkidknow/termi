@@ -2,7 +2,7 @@ package termi
 
 import cats.effect.{IO, Resource}
 import termi.config.Options
-import termi.vt.{CommandOutput, Hover, Screen}
+import termi.vt.{CommandOutput, Hover, Screen, View}
 
 final class Terminal(
     val screen: Screen,
@@ -55,11 +55,15 @@ final class Terminal(
   // OSC 52 has no input serial of its own. Only retain one during keyboard focus.
   var focusSerial = Option.empty[Int]
   def focused: Boolean = focusSerial.isDefined
+  private[termi] def display: View = {
+    val view = screen.display
+    if (focused) view else view.copy(shape = options.cursor.unfocused)
+  }
   var cursorOn = true
   var cursorDeadline = Long.MaxValue
 
   private def blinking: Boolean =
-    screen.blink && focused && preedit.isEmpty && screen.cursorVisible
+    focused && preedit.isEmpty && screen.displayBlinking
 
   private def resetCursor(): Unit = {
     if (!cursorOn) dirty = true
@@ -109,7 +113,7 @@ final class Terminal(
       bottom()
       if (anchor >= 0) clearSelection()
     }
-    if (screen.blink) resetCursor()
+    if (blinking) resetCursor()
   }
 
   def clearSelection(): Unit = {
@@ -153,7 +157,8 @@ final class Terminal(
     val old = current
     current = next
     screen.configure(next, hasClipboard)
-    if (next.cursor != old.cursor) resetCursor()
+    if (next.cursor != old.cursor.copy(animationMs = next.cursor.animationMs))
+      resetCursor()
     if (next.bellMs == 0) flashUntil = 0L
     trimSelection()
     revision += 1
