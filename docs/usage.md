@@ -41,6 +41,8 @@ termi 按[配置的前缀](configuration.md#链接识别)自动识别普通文�
 
 点击后，termi 把原始 URI 交给本机的 `xdg-open`，能否打开取决于桌面环境关联的应用。即使链接来自 SSH 远端，也由本机处理，打开前请核对目标。Nix 包提供 `xdg-open`，直接运行 Mill 构建的程序时请确保它在 `PATH` 中。
 
+如果 `xdg-open` 无法启动或以非零状态退出，窗口会显示可关闭的错误提示。提示和错误日志都不包含链接地址。关闭终端时，termi 会停止等待，已打开的桌面应用可以继续运行。
+
 ## Shell 集成
 
 当 Shell 发送 [OSC 133 命令标记和 OSC 7 工作目录](compatibility.md#命令与工作目录)时，可以按命令浏览和复制。termi 不向 Shell 注入脚本。

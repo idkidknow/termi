@@ -22,6 +22,7 @@ object Ready {
   val Graphics = 128
   val Config = 256
   val Reloaded = 512
+  val LinkExit = 1024
 }
 
 final class Poller private (

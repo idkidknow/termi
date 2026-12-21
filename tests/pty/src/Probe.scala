@@ -86,6 +86,20 @@ object Probe {
     case "page" :: Nil =>
       sendFile("page")
       StdIn.readLine()
+    case "https://example.test/ok" :: Nil =>
+      save("open-ok", unistd.getpid().toString)
+    case "https://example.test/fail?token=private" :: Nil =>
+      System.err.println("private diagnostic")
+      sys.exit(4)
+    case "https://example.test/signal" :: Nil =>
+      signal.kill(unistd.getpid(), signal.SIGTERM)
+    case "https://example.test/hold" :: Nil =>
+      save("open-started")
+      val release = Paths.get("release-open")
+      val deadline = System.nanoTime() + 20000000000L
+      while (!Files.exists(release) && System.nanoTime() < deadline)
+        Thread.sleep(10)
+      if (Files.exists(release)) save("open-finished")
     case values if sys.env.contains("OPENED") =>
       Files.write(
         Paths.get(sys.env("OPENED")),

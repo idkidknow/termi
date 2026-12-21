@@ -252,7 +252,39 @@ cursor.blink_interval_ms = 160
       device.move(6 + 5 * cw, bottom + ch / 2)
       device.click()
       waitForFrame("dismiss link error")(_(6, bottom) == 0x8fc88a)
+
+      os.symlink(dir / "xdg-open", probe)
+      def open(path: String, row: Int): Unit = {
+        assert(exchange(s"\u001b[$row;1Hhttps://example.test/$path").isEmpty)
+        device.move(6 + 4 * cw, 6 + (row - 1) * ch + ch / 2)
+        device.control() { device.click() }
+      }
+      // Leave one opener running while other children exit out of order.
+      open("hold", 3)
+      await("long-running opener")(os.exists(dir / "open-started"))
+      assert(exchange(size) == before, "Opener blocked the PTY")
+      open("ok", 4)
+      val pid = dir / "open-ok"
+      await("successful opener reaped")(
+        os.exists(pid) && !os.exists(os.root / "proc" / os.read(pid))
+      )
+      assert(!visible(screenshot()), "Successful opener raised a warning")
+
+      open("fail?token=private", 5)
+      waitForFrame("xdg-open failed after launch")(visible)
+      assert(seen(log, "xdg-open exited with status 4 (operation failed)"))
+      assert(!seen(log, "private"), "Leaked URI or opener stderr")
+      device.move(6 + 5 * cw, bottom + ch / 2)
+      device.click()
+      waitForFrame("dismiss exit status")(!visible(_))
+      open("signal", 6)
+      waitForFrame("opener terminated by a signal")(visible)
+      assert(seen(log, "xdg-open exited with status 143"))
+      assert(exchange(size) == before)
     }
+    // RawTerminal has waited for termi to exit. The opener must still be alive.
+    os.write(dir / "release-open", "")
+    await("opener outlived terminal")(os.exists(dir / "open-finished"))
     println(
       "Startup, reload and link errors, dismissal and PTY isolation passed"
     )

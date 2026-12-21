@@ -1,9 +1,9 @@
 package termi.input
 
-import cats.effect.IO
-import cats.effect.std.{NonEmptyHotswap, Supervisor}
+import cats.effect.{FiberIO, IO, Resource}
+import cats.effect.std.{NonEmptyHotswap, Queue, Supervisor}
 import cats.syntax.all.*
-import termi.{Clock, Notice, Processes, Terminal, W, Window}
+import termi.{Clock, Notice, Processes, Ready, Terminal, W, Window}
 import termi.config.{Action, Options}
 import termi.input.Keys.*
 import termi.vt.{KeyboardMode, LinkUri, PointerShape}
@@ -17,12 +17,15 @@ final class Input(
     clipboard: Clipboard,
     xkb: Keyboard,
     supervisor: Supervisor[IO],
+    linkExits: Queue[IO, Either[Throwable, Int]],
     keyboard: NonEmptyHotswap[IO, Option[W[WlKeyboard]]],
     pointer: NonEmptyHotswap[IO, Option[Option[W[WpCursorShapeDeviceV1]]]],
 ) {
   private def options = term.options
   private val ime = new Ime(win, term)
   private val links = new LinkDetection(supervisor)
+  private var openers = 0
+  private var nextExit = Option.empty[FiberIO[Either[Throwable, Int]]]
   private var shortcutMods = 0
   private def modifiers = shortcutMods & ~Super
 
@@ -266,7 +269,13 @@ final class Input(
     ) pointerCell
     else -1
 
-  def await(events: IO[Int]): IO[Int] = links.await(events)
+  def await(events: IO[Int]): IO[Int] = nextExit match {
+    case None => links.await(events)
+    case Some(waiter) =>
+      // The waiter keeps its result if a simultaneous display event wins.
+      IO.race(waiter.join, links.await(events))
+        .map(_.fold(_ => Ready.LinkExit, identity))
+  }
 
   private def hover: IO[Unit] = IO.defer {
     val cell =
@@ -335,10 +344,31 @@ final class Input(
       }
   }
 
+  private def listenForExit: IO[Unit] =
+    if (openers == 0 || nextExit.isDefined) IO.unit
+    else supervisor.supervise(linkExits.take).map(f => nextExit = Some(f))
+
   private def openLink(uri: LinkUri): IO[Unit] =
-    Processes.openUri(uri, supervisor).handleErrorWith { e =>
-      term.warn(Notice.link(e))
+    Processes.openUri(uri, supervisor)(linkExits.offer).attempt.flatMap {
+      case Left(error) => term.warn(Notice.link(error))
+      case Right(_) =>
+        openers += 1
+        listenForExit
     }
+
+  private def linkExit(mask: Int): IO[Unit] = nextExit match {
+    case Some(waiter) if (mask & Ready.LinkExit) != 0 =>
+      waiter.joinWithNever.flatMap { result =>
+        openers -= 1
+        nextExit = None
+        listenForExit *> (result match {
+          case Right(0) => IO.unit
+          case Right(status) => term.warn(Notice.linkExit(status))
+          case Left(error) => term.warn(Notice.link(error))
+        })
+      }
+    case _ => IO.unit
+  }
 
   private def reportPosition(): Unit = {
     val g = term.grid
@@ -554,7 +584,7 @@ final class Input(
     k *> p
   }
 
-  def tick: IO[Unit] = IO.defer {
+  def tick(mask: Int): IO[Unit] = IO.defer {
     val now = Clock.now()
     tickDrag(now)
     val key =
@@ -563,7 +593,7 @@ final class Input(
         next = now + 1000000000L / rate
         press(0, repeat, true)
       }
-    devices *> key *> clipboard.tick
+    devices *> key *> clipboard.tick *> linkExit(mask)
   }
 }
 
@@ -616,6 +646,7 @@ object Input {
     for {
       xkb <- Keyboard.open
       supervisor <- Supervisor[IO]
+      linkExits <- Resource.eval(Queue.bounded[IO, Either[Throwable, Int]](8))
       keyboard <- NonEmptyHotswap.empty[IO, W[WlKeyboard]]
       pointer <- NonEmptyHotswap.empty[IO, Option[W[WpCursorShapeDeviceV1]]]
     } yield new Input(
@@ -624,6 +655,7 @@ object Input {
       clipboard,
       xkb,
       supervisor,
+      linkExits,
       keyboard,
       pointer,
     )

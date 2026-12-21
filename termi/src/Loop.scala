@@ -204,7 +204,7 @@ final class Loop(
         win.top.setTitle(if (s.isEmpty) options.window.title else s)
       )
     ) *>
-      input.tick *> IO {
+      input.tick(mask) *> IO {
         flush()
       } *> (if ((mask & Ready.Graphics) != 0) display.advance(term)
             else IO.unit) *>

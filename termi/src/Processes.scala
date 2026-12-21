@@ -218,7 +218,7 @@ object Processes {
       case Some(_) => IO.unit
       case None =>
         IO(signal.kill(pid, signal.SIGHUP)) *>
-          reap(pid).timeoutTo(
+          reap(pid).void.timeoutTo(
             100.millis,
             IO.blocking {
               // A child can exit between the timeout and this fallback.
@@ -238,13 +238,11 @@ object Processes {
       Option.when(fd >= 0)(fd)
     })(fd => IO(fd.foreach(n => unistd.close(n))))
 
-  private def reap(pid: Int): IO[Unit] = descriptor(pid).use {
+  private def reap(pid: Int): IO[Int] = descriptor(pid).use {
     case Some(fd) =>
       FileDescriptorPoller.get.flatMap { p =>
         p.registerFileDescriptor(fd, true, false).use { h =>
-          h.pollReadRec[Unit, Unit](())(_ =>
-            IO(status(pid).map(_ => ()).toRight(()))
-          )
+          h.pollReadRec[Unit, Int](())(_ => IO(status(pid).toRight(())))
         }
       }
     case None =>
@@ -254,12 +252,14 @@ object Processes {
         .unNone
         .head
         .compile
-        .drain
+        .lastOrError
   }
 
   /** Cancel only the waiter on close. The desktop application can outlive us.
    */
-  def openUri(uri: vt.LinkUri, supervisor: Supervisor[IO]): IO[Unit] =
+  def openUri(uri: vt.LinkUri, supervisor: Supervisor[IO])(
+      report: Either[Throwable, Int] => IO[Unit]
+  ): IO[Unit] =
     IO.uncancelable { _ =>
       IO.blocking {
         Zone {
@@ -272,6 +272,8 @@ object Processes {
             None,
           )
         }
-      }.flatMap(pid => supervisor.supervise(reap(pid)).void)
+      }.flatMap(pid =>
+        supervisor.supervise(reap(pid).attempt.flatMap(report)).void
+      )
     }
 }

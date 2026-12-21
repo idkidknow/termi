@@ -83,4 +83,19 @@ private[termi] object Notice {
 
   def link(error: Throwable): Notice =
     Notice(Source.Link, "Cannot open link", reason(error))
+
+  def linkExit(status: Int): Notice = {
+    val detail = status match {
+      case 1 => " (invalid command line)"
+      case 2 => " (file not found)"
+      case 3 => " (required tool not found)"
+      case 4 => " (operation failed)"
+      case _ => ""
+    }
+    Notice(
+      Source.Link,
+      "Cannot open link",
+      s"xdg-open exited with status $status$detail",
+    )
+  }
 }
